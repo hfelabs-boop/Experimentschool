@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>N-Back — working memory</title>
+<meta name="claude:search" content="N-back working memory task demo: letters appear one by one and you press when the letter matches the one N steps back. Adjustable N, target and lure rates, autopilot, signal-detection scoring with d prime, data export.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;700;800&family=Heebo:wght@400;700;800&display=swap">
+<link rel="stylesheet" href="../core/expkit.css">
+</head><body>
+<script src="../core/expkit.js"></script>
+<script src="../core/prompts.js"></script>
+<script>
+{
+const K = ExpKit;
+K.app({
+  id: 'nback', version: '1.0', level: 'L1', color: '#e6261f', title: 'N-Back — working memory',
+  blurb: 'Classic working-memory load task. Also the most common secondary task in workload studies.',
+  demoButton: true,
+  prompt: (window.LAB_PROMPTS || {}).nback,
+  instructions: `<p>Letters appear one at a time. Press <b>Space</b> when the letter is the <b>same as the one N steps back</b>.
+  With N = 2: <code>K · T · <b>K</b></code> → the second K is a match.</p>
+  <p class="xk-mute">Scored with signal detection theory: hits, misses, false alarms, correct rejections → d′ (how well you tell matches from non-matches) and c (how willing you are to press).</p>`,
+  params: [
+    { group: 'Load' },
+    { key: 'n', label: 'N (how many steps back)', type: 'number', default: 2, min: 1, max: 4 },
+    { key: 'trials', label: 'Scored trials', type: 'number', default: 30, min: 5, max: 300, help: 'N extra warm-up letters are added at the start (they cannot be matches).' },
+    { key: 'target_rate', label: 'Share of matches', type: 'number', default: 0.33, min: 0.05, max: 0.6, step: 0.01 },
+    { key: 'lure_rate', label: 'Share of lures', type: 'number', default: 0.1, min: 0, max: 0.4, step: 0.01, help: 'Lure = the letter matches N−1 or N+1 back. Lures catch people who rely on familiarity.' },
+    { group: 'Timing' },
+    { key: 'stim_ms', label: 'Letter visible for', unit: 'ms', type: 'number', default: 500 },
+    { key: 'isi_ms', label: 'Blank gap after letter', unit: 'ms', type: 'number', default: 2000, help: 'Response window = letter time + gap.' },
+    { group: 'Responses' },
+    { key: 'mode', label: 'Response mode', type: 'select', options: ['match only (Space)', 'two keys (J match / F no-match)'], default: 'match only (Space)' },
+    { key: 'feedback', label: 'Colour feedback after each response', type: 'bool', default: false },
+    { key: 'letters', label: 'Letter set', type: 'text', default: 'BCDFGHJKLMNPQRSTVWXZ' }
+  ],
+  presets: {
+    '1-back easy': { n: 1, trials: 20, isi_ms: 2500 },
+    '2-back standard': { n: 2, trials: 40 },
+    '3-back hard, fast': { n: 3, trials: 40, stim_ms: 500, isi_ms: 1500, lure_rate: 0.15 }
+  },
+  measures: [
+    { name: 'letter', unit: 'text', desc: 'Letter shown.' },
+    { name: 'type', unit: 'category', desc: 'warmup | target | lure | nontarget' },
+    { name: 'response', unit: 'category', desc: 'match | nomatch | none' },
+    { name: 'outcome', unit: 'category', desc: 'hit | miss | false_alarm | correct_rejection (warm-up: blank)' },
+    { name: 'rt_ms', unit: 'ms', desc: 'Letter onset to first key press.' },
+    { name: 'onset_t', unit: 'ms', desc: 'Letter onset, ms from session start.' }
+  ],
+
+  async run(ctx) {
+    const { S, cfg, rng } = ctx, N = cfg.n, L = (cfg.letters || 'BCDFGHJKLMNPQRSTVWXZ').toUpperCase().split('');
+    const speed = ctx.autopilot ? 0.25 : 1, two = cfg.mode.startsWith('two');
+    /* build the sequence: targets and lures at the requested rates */
+    const seq = [], types = [];
+    for (let i = 0; i < cfg.trials + N; i++) {
+      if (i < N) { seq.push(K.pick(L, rng)); types.push('warmup'); continue; }
+      const back = seq[i - N], r = rng();
+      if (r < cfg.target_rate) { seq.push(back); types.push('target'); continue; }
+      const lureCands = [seq[i - N + 1], i - N - 1 >= 0 ? seq[i - N - 1] : null].filter(x => x && x !== back);
+      if (r < cfg.target_rate + cfg.lure_rate && lureCands.length) { seq.push(K.pick(lureCands, rng)); types.push('lure'); continue; }
+      seq.push(K.pick(L.filter(x => x !== back && !lureCands.includes(x)), rng)); types.push('nontarget');
+    }
+    await ctx.message(`<h2>${N}-back</h2><p>Press <b>${two ? 'J' : 'Space'}</b> when the letter matches the one <b>${N}</b> back${two ? ', <b>F</b> when it does not' : ''}.</p>`, 'Start (space)');
+    const box = ctx.add(`<div class="xk-center"><div id="lt" style="font:800 120px/1 Figtree,sans-serif;width:200px;height:200px;display:grid;place-items:center;border-radius:16px"></div></div>`).firstElementChild;
+    const keys = two ? ['j', 'f', 'J', 'F'] : [' '];
+    for (let i = 0; i < seq.length && !ctx.aborted; i++) {
+      box.style.background = 'transparent'; box.textContent = seq[i];
+      const onset = await K.frame();
+      S.log('letter_on', { i, letter: seq[i] }, onset);
+      const hide = setTimeout(() => box.textContent = '', cfg.stim_ms * speed);
+      const win = (cfg.stim_ms + cfg.isi_ms) * speed;
+      let r;
+      if (ctx.autopilot) {             // simulated participant: 85% hits, 10% false alarms, slower on lures
+        const t = types[i], press = t === 'target' ? rng() < 0.85 : t === 'lure' ? rng() < 0.3 : t === 'nontarget' ? rng() < 0.08 : false;
+        const rt = (420 + rng() * 260) * speed;
+        await ctx.wait(Math.min(rt, win - 5));
+        r = press ? { key: two ? 'j' : ' ', rt: rt / speed } : (two && t !== 'warmup' ? { key: 'f', rt: rt / speed } : { key: null, rt: null });
+      } else r = await ctx.waitKey(keys, win, onset);
+      const resp = r.key == null ? 'none' : (r.key.toLowerCase() === 'f' ? 'nomatch' : 'match');
+      const t = types[i], isT = t === 'target';
+      const outcome = t === 'warmup' ? '' : resp === 'match' ? (isT ? 'hit' : 'false_alarm') : (isT ? 'miss' : 'correct_rejection');
+      S.trial({ letter: seq[i], type: t, response: resp, outcome, rt_ms: K.round(r.rt, 1), onset_t: S.t(onset), n: N });
+      if (cfg.feedback && outcome) box.style.background = (outcome === 'hit' || outcome === 'correct_rejection') ? '#00a05a55' : '#e6261f55';
+      const left = win - (performance.now() - onset); if (left > 0) await ctx.wait(left);
+      clearTimeout(hide);
+    }
+  },
+
+  debrief(ctx, el) {
+    const T = ctx.S.trials.filter(t => t.type !== 'warmup'), c = o => T.filter(t => t.outcome === o).length;
+    const h = c('hit'), m = c('miss'), fa = c('false_alarm'), cr = c('correct_rejection'), sdt = K.sdt(h, m, fa, cr);
+    const lures = T.filter(t => t.type === 'lure'), non = T.filter(t => t.type === 'nontarget');
+    el.innerHTML = `<h2>Results</h2><div class="xk-tiles" id="ti"></div>
+     <h3>Outcome counts</h3><div id="b1"></div>
+     <h3>Reaction time per trial</h3><div class="xk-fig" id="c1"></div><p class="xk-cap">Only trials with a key press have an RT. Hits in blue, false alarms in red.</p>
+     <details class="xk-raw"><summary>How d′ is calculated (with these numbers)</summary><ol>
+       <li>Hit rate = (hits + 0.5) / (targets + 1) = (${h} + 0.5) / (${h + m} + 1) = ${sdt.hr.toFixed(3)}</li>
+       <li>False-alarm rate = (false alarms + 0.5) / (non-targets + 1) = (${fa} + 0.5) / (${fa + cr} + 1) = ${sdt.far.toFixed(3)}</li>
+       <li>Turn each rate into a z-score: z(${sdt.hr.toFixed(3)}) = ${K.zInv(sdt.hr).toFixed(3)}, z(${sdt.far.toFixed(3)}) = ${K.zInv(sdt.far).toFixed(3)}</li>
+       <li>d′ = z(hit rate) − z(FA rate) = ${K.zInv(sdt.hr).toFixed(3)} − (${K.zInv(sdt.far).toFixed(3)}) = <b>${sdt.dprime.toFixed(2)}</b></li>
+       <li>c = −(z(hit) + z(FA)) / 2 = <b>${sdt.c.toFixed(2)}</b> (above 0 = cautious, below 0 = presses freely)</li></ol>
+       <p class="xk-mute">The +0.5 / +1 correction keeps a perfect score from giving infinity.</p></details>`;
+    K.tiles(el.querySelector('#ti'), [
+      { label: 'd′ sensitivity', value: K.fmt(sdt.dprime, 2) }, { label: 'criterion c', value: K.fmt(sdt.c, 2) },
+      { label: 'hit rate', value: K.fmt(h / Math.max(1, h + m) * 100) + '%' }, { label: 'false-alarm rate', value: K.fmt(fa / Math.max(1, fa + cr) * 100) + '%' },
+      { label: 'lure false alarms', value: `${lures.filter(t => t.outcome === 'false_alarm').length}/${lures.length}` },
+      { label: 'mean hit RT (ms)', value: K.fmt(K.mean(T.filter(t => t.outcome === 'hit').map(t => t.rt_ms))) }
+    ]);
+    K.bars(el.querySelector('#b1'), [
+      { label: 'hits', value: h, color: '#0a5cff' }, { label: 'misses', value: m, color: '#ffb400' },
+      { label: 'false alarms', value: fa, color: '#e6261f' }, { label: 'correct rejections', value: cr, color: '#00a05a' }]);
+    K.chart(el.querySelector('#c1'), {
+      xLabel: 'trial', yLabel: 'RT (ms)', series: [
+        { name: 'hit', type: 'dots', points: T.filter(t => t.outcome === 'hit').map(t => ({ x: t.trial, y: t.rt_ms })) },
+        { name: 'false alarm', type: 'dots', color: '#e6261f', points: T.filter(t => t.outcome === 'false_alarm').map(t => ({ x: t.trial, y: t.rt_ms })) }]
+    });
+  }
+});
+}
+</script>
+</body></html>

@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PVT — vigilance</title>
+<meta name="claude:search" content="Psychomotor Vigilance Task demo: wait for a red millisecond counter and press space as fast as possible. Settings panel, autopilot test, debrief with reaction-time charts, lapses and data export.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;700;800&family=Heebo:wght@400;700;800&display=swap">
+<link rel="stylesheet" href="../core/expkit.css">
+</head><body>
+<script src="../core/expkit.js"></script>
+<script src="../core/prompts.js"></script>
+<script>
+{
+const K = ExpKit;
+K.app({
+  id: 'pvt', version: '1.0', level: 'L1', color: '#e6261f', title: 'PVT — Psychomotor Vigilance Task',
+  blurb: 'The simplest timed experiment: wait, then react. Step 1 of the ladder.',
+  demoButton: true,
+  prompt: (window.LAB_PROMPTS || {}).pvt,
+  instructions: `<p>A dot sits in the middle of a grey screen. At random moments a <b>red counter</b> starts running.
+  Press <b>Space</b> (or tap) as fast as you can. Pressing before it appears is a <i>false start</i>.</p>
+  <p class="xk-mute">Measures: reaction time (RT), lapses (very slow responses), false starts. The full clinical version runs 10 minutes; the short one 3.</p>`,
+  params: [
+    { group: 'Timing' },
+    { key: 'duration_s', label: 'Session length', unit: 's', type: 'number', default: 60, min: 10, max: 900, help: 'Classic PVT = 600 s, brief PVT = 180 s.' },
+    { key: 'isi_min', label: 'Shortest wait before stimulus', unit: 'ms', type: 'number', default: 2000, min: 500 },
+    { key: 'isi_max', label: 'Longest wait before stimulus', unit: 'ms', type: 'number', default: 10000, min: 500 },
+    { key: 'timeout_ms', label: 'Give up waiting for a response after', unit: 'ms', type: 'number', default: 30000 },
+    { group: 'Scoring' },
+    { key: 'lapse_ms', label: 'Lapse threshold', unit: 'ms', type: 'number', default: 500, help: 'RT at or above this counts as a lapse of attention.' },
+    { key: 'anticipation_ms', label: 'Too fast to be real', unit: 'ms', type: 'number', default: 100, help: 'RT below this is treated as a false start (guessing).' },
+    { group: 'Display' },
+    { key: 'feedback_ms', label: 'Show the RT after each response for', unit: 'ms', type: 'number', default: 1000 },
+    { key: 'show_counter', label: 'Running millisecond counter (off = plain red dot)', type: 'bool', default: true }
+  ],
+  presets: {
+    'Quick demo (60 s)': { duration_s: 60 },
+    'Brief PVT (3 min)': { duration_s: 180, isi_min: 1000, isi_max: 4000, lapse_ms: 355 },
+    'Classic PVT (10 min)': { duration_s: 600 }
+  },
+  measures: [
+    { name: 'isi_ms', unit: 'ms', desc: 'Planned wait between the previous response and the stimulus.' },
+    { name: 'rt_ms', unit: 'ms', desc: 'Stimulus onset (first frame drawn) to key press.' },
+    { name: 'outcome', unit: 'category', desc: 'valid | lapse | false_start | anticipation | timeout' },
+    { name: 'speed', unit: '1/s', desc: 'Response speed = 1000 / rt_ms. Averages better than raw RT because it is less skewed.' },
+    { name: 'onset_t', unit: 'ms', desc: 'Stimulus onset, ms from session start.' }
+  ],
+
+  async run(ctx) {
+    const { S, cfg, rng } = ctx;
+    const fix = ctx.add(`<div class="xk-center"><div id="pv" style="font:800 64px/1 ui-monospace,Menlo,monospace;color:#c00;min-height:70px"></div></div>`);
+    const pv = fix.querySelector('#pv');
+    const dot = () => { pv.innerHTML = '<span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:#111"></span>'; };
+    /* a response = Space or a tap on the stage; autopilot simulates a person */
+    const respond = (timeout, since) => new Promise(res => {
+      let done = false, to;
+      const fin = r => { if (done) return; done = true; clearTimeout(to); removeEventListener('keydown', kh); ctx.stage.removeEventListener('pointerdown', ph); res(r); };
+      const kh = e => { if (e.key === ' ') { e.preventDefault(); fin({ t: e.timeStamp, via: 'key' }); } };
+      const ph = e => fin({ t: e.timeStamp, via: 'pointer' });
+      addEventListener('keydown', kh); ctx.stage.addEventListener('pointerdown', ph);
+      to = setTimeout(() => fin(null), timeout);
+      if (ctx.autopilot && since != null) { const rt = 230 + rng() * 120 + (rng() < 0.08 ? 400 : 0); setTimeout(() => fin({ t: since + rt, via: 'autopilot' }), rt); }
+    });
+    const tEnd = performance.now() + cfg.duration_s * 1000 * (ctx.autopilot ? 0.25 : 1);
+    while (performance.now() < tEnd && !ctx.aborted) {
+      dot();
+      const isi = cfg.isi_min + rng() * (cfg.isi_max - cfg.isi_min);
+      const early = await respond(ctx.autopilot ? isi / 4 : isi, null);
+      if (ctx.aborted) break;
+      if (early) {                                   // pressed during the wait
+        S.trial({ isi_ms: K.round(isi), rt_ms: null, outcome: 'false_start', speed: null, onset_t: null });
+        S.log('false_start', {}, early.t);
+        pv.textContent = 'Too early'; await ctx.wait(cfg.feedback_ms); continue;
+      }
+      let raf, onset;
+      pv.textContent = '0';
+      onset = await K.frame();                        // first frame with the stimulus
+      S.log('stimulus_on', {}, onset);
+      if (cfg.show_counter) { const tick = () => { pv.textContent = Math.floor(performance.now() - onset); raf = requestAnimationFrame(tick); }; raf = requestAnimationFrame(tick); }
+      else pv.innerHTML = '<span style="display:inline-block;width:40px;height:40px;border-radius:50%;background:#c00"></span>';
+      const r = await respond(cfg.timeout_ms, onset);
+      cancelAnimationFrame(raf);
+      if (ctx.aborted) break;
+      const rt = r ? r.t - onset : null;
+      const outcome = !r ? 'timeout' : rt < cfg.anticipation_ms ? 'anticipation' : rt >= cfg.lapse_ms ? 'lapse' : 'valid';
+      S.trial({ isi_ms: K.round(isi), rt_ms: K.round(rt, 1), outcome, speed: rt ? K.round(1000 / rt, 3) : null, onset_t: S.t(onset), via: r ? r.via : '' });
+      pv.textContent = r ? Math.round(rt) : '—';
+      await ctx.wait(ctx.autopilot ? 150 : cfg.feedback_ms);
+    }
+  },
+
+  debrief(ctx, el) {
+    const T = ctx.S.trials, ok = T.filter(t => t.rt_ms != null && t.outcome !== 'anticipation');
+    const rts = ok.map(t => t.rt_ms), sorted = rts.slice().sort((a, b) => a - b), k = Math.max(1, Math.round(sorted.length * 0.1));
+    el.innerHTML = `<h2>Results</h2><div class="xk-tiles" id="ti"></div>
+      <h3>Reaction time over the session</h3><div class="xk-fig" id="c1"></div><p class="xk-cap">Each dot is one response. A rising trend = vigilance decrement (attention fading with time on task).</p>
+      <h3>How reaction times are spread</h3><div id="c2"></div>`;
+    K.tiles(el.querySelector('#ti'), [
+      { label: 'responses', value: ok.length },
+      { label: 'median RT (ms)', value: K.fmt(K.median(rts)) },
+      { label: 'mean speed (1/s)', value: K.fmt(K.mean(ok.map(t => t.speed)), 2) },
+      { label: `lapses (≥ ${ctx.cfg.lapse_ms} ms)`, value: T.filter(t => t.outcome === 'lapse').length },
+      { label: 'false starts', value: T.filter(t => t.outcome === 'false_start' || t.outcome === 'anticipation').length },
+      { label: 'fastest 10% (ms)', value: K.fmt(K.mean(sorted.slice(0, k))) },
+      { label: 'slowest 10% (ms)', value: K.fmt(K.mean(sorted.slice(-k))) }
+    ]);
+    K.chart(el.querySelector('#c1'), {
+      xLabel: 'time in session (s)', yLabel: 'RT (ms)',
+      series: [
+        { name: 'response', type: 'dots', points: ok.map(t => ({ x: t.onset_t / 1000, y: t.rt_ms })) },
+        { name: 'lapse threshold', type: 'line', color: '#e6261f', width: 1.5, points: ok.length ? [{ x: 0, y: ctx.cfg.lapse_ms }, { x: Math.max(...ok.map(t => t.onset_t / 1000)), y: ctx.cfg.lapse_ms }] : [] }
+      ]
+    });
+    const bins = {}; for (const r of rts) { const b = Math.min(900, Math.floor(r / 50) * 50); bins[b] = (bins[b] || 0) + 1; }
+    K.bars(el.querySelector('#c2'), Object.keys(bins).map(Number).sort((a, b) => a - b).map(b => ({ label: b >= 900 ? '900+ ms' : `${b}–${b + 49} ms`, value: bins[b], color: b >= ctx.cfg.lapse_ms ? '#e6261f' : '#0a5cff' })), { unit: '' });
+  }
+});
+}
+</script>
+</body></html>

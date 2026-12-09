@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D scene search — fidelity levels</title>
+<meta name="claude:search" content="Three.js visual search scene: orbit a field of crates, barrels, cones, rocks and trees and click the red target barrels. Four visual fidelity levels from flat blocks to shadows, fog, textures and grass; logs camera path, view-direction heatmap, clicks and frame rate.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;700;800&family=Heebo:wght@400;700;800&display=swap">
+<link rel="stylesheet" href="../core/expkit.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head><body>
+<script src="../core/expkit.js"></script>
+<script src="../core/prompts.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+const K = ExpKit;
+const FID = ['L0 blocks', 'L1 shapes + light', 'L2 shadows + fog + sky', 'L3 textures + grass'];
+const G = 120; // ground size in metres
+
+function tex(draw, size = 256) { const c = document.createElement('canvas'); c.width = c.height = size; draw(c.getContext('2d'), size); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; }
+
+K.app({
+  id: 'scene_search', version: '1.0', level: 'L4', color: '#0a5cff', title: '3D scene search — four fidelity levels',
+  blurb: 'A small world with a task inside it. Same task, four levels of visual detail, measured side by side.',
+  prompt: (window.LAB_PROMPTS || {}).scene,
+  instructions: `<p>You look at a field from above. Find and click every <b style="color:#d01818">red barrel</b> as fast as you can.</p>
+  <p><b>Drag</b> to orbit, <b>scroll</b> to zoom, <b>right-drag</b> to slide. Clicking anything else counts as an error.</p>
+  <p class="xk-mute">Logged: time to each target, errors, camera path, where the screen centre was aimed (a view-direction heatmap — a stand-in for gaze, not real eye tracking) and the frame rate each fidelity level costs.</p>`,
+  params: [
+    { group: 'Task' },
+    { key: 'trials', label: 'Layouts (trials)', type: 'number', default: 3, min: 1, max: 20 },
+    { key: 'targets', label: 'Targets per layout', type: 'number', default: 3, min: 1, max: 10 },
+    { key: 'distractors', label: 'Other objects', type: 'number', default: 80, min: 0, max: 600 },
+    { key: 'similarity', label: 'How similar the distractors look', type: 'select', options: ['low', 'medium', 'high'], default: 'medium', help: 'High = orange barrels and red crates mixed in.' },
+    { key: 'time_limit_s', label: 'Time limit per layout', unit: 's', type: 'number', default: 60 },
+    { group: 'Fidelity' },
+    { key: 'fidelity', label: 'Visual fidelity', type: 'select', options: FID.concat(['cycle through all levels']), default: 'cycle through all levels', help: 'Cycle = layout 1 at L0, layout 2 at L1, …' },
+    { key: 'grass', label: 'Grass blades at L3', type: 'number', default: 20000, min: 0, max: 100000, step: 1000 },
+    { key: 'time_of_day', label: 'Light', type: 'select', options: ['noon', 'dusk'], default: 'noon' },
+    { group: 'Recording' },
+    { key: 'cam_hz', label: 'Camera samples per second', unit: 'Hz', type: 'number', default: 10, min: 1, max: 60 }
+  ],
+  presets: {
+    'Fidelity comparison (4 layouts)': { trials: 4, fidelity: 'cycle through all levels' },
+    'Hard search, L2': { fidelity: 'L2 shadows + fog + sky', similarity: 'high', distractors: 200 },
+    'Performance stress, L3': { fidelity: 'L3 textures + grass', grass: 80000, distractors: 400 }
+  },
+  measures: [
+    { name: 'fidelity', unit: 'category', desc: 'Visual level used for this layout.' },
+    { name: 'found', unit: 'count', desc: 'Targets clicked before the time limit.' },
+    { name: 'first_target_ms / completion_ms', unit: 'ms', desc: 'Time from layout onset to the first target and to the last target found.' },
+    { name: 'errors', unit: 'count', desc: 'Clicks on non-target objects.' },
+    { name: 'camera_path_m', unit: 'metres', desc: 'Distance the camera travelled.' },
+    { name: 'fps / fps_min', unit: 'frames/s', desc: 'Mean and worst one-second frame rate during the layout.' },
+    { name: 'camera stream', unit: 'rows', desc: 't, trial, camera x/y/z, orbit target x/z, view_x/view_z = where the screen centre hits the ground.' },
+    { name: 'click stream', unit: 'rows', desc: 't, trial, object type and id, target (1/0), world x/z.' }
+  ],
+
+  async run(ctx) {
+    const { S, cfg, rng, stage } = ctx, W = stage.clientWidth, H = stage.clientHeight;
+    ctx.maps = [];
+    for (let tr = 0; tr < cfg.trials && !ctx.aborted; tr++) {
+      const fid = cfg.fidelity.startsWith('cycle') ? FID[tr % 4] : cfg.fidelity, lvl = FID.indexOf(fid);
+      await ctx.message(`<h2>Layout ${tr + 1} of ${cfg.trials}</h2><p>Fidelity: <b>${fid}</b>. Click the ${cfg.targets} red barrels.</p>`, 'Start (space)');
+      /* ---------- renderer + scene for this fidelity ---------- */
+      const renderer = new THREE.WebGLRenderer({ antialias: lvl >= 2 });
+      renderer.setSize(W, H); renderer.setPixelRatio(lvl >= 3 ? Math.min(2, devicePixelRatio) : 1); renderer.shadowMap.enabled = lvl >= 2;
+      renderer.domElement.style.cssText = 'position:absolute;inset:0'; stage.appendChild(renderer.domElement);
+      const scene = new THREE.Scene(), dusk = cfg.time_of_day === 'dusk';
+      scene.background = new THREE.Color(lvl >= 2 ? (dusk ? 0xd98c5f : 0x9cc8ee) : 0x7f7f7f);
+      if (lvl >= 2) scene.fog = new THREE.Fog(scene.background, 60, 170);
+      const cam = new THREE.PerspectiveCamera(55, W / H, 0.5, 400); cam.position.set(0, 26, 52);
+      const ctl = new OrbitControls(cam, renderer.domElement); ctl.enableDamping = true; ctl.maxPolarAngle = 1.45; ctl.minDistance = 6; ctl.maxDistance = 120;
+      if (lvl >= 1) { scene.add(new THREE.HemisphereLight(0xffffff, 0x556644, dusk ? 0.6 : 1.1)); const sun = new THREE.DirectionalLight(dusk ? 0xffb080 : 0xffffff, dusk ? 1.4 : 2); sun.position.set(dusk ? -60 : 30, dusk ? 18 : 60, 20); sun.castShadow = lvl >= 2; sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, far: 200 }); scene.add(sun); }
+      const M = (color, map) => lvl === 0 ? new THREE.MeshBasicMaterial({ color }) : lvl === 1 ? new THREE.MeshLambertMaterial({ color }) : new THREE.MeshStandardMaterial({ color, map: lvl >= 3 ? map || null : null, roughness: 0.85 });
+      const groundTex = lvl >= 3 ? tex((c, s) => { c.fillStyle = '#6f8f4a'; c.fillRect(0, 0, s, s); for (let i = 0; i < 4000; i++) { c.fillStyle = `hsl(${80 + rng() * 30},${30 + rng() * 20}%,${25 + rng() * 25}%)`; c.fillRect(rng() * s, rng() * s, 2, 2); } }) : null;
+      if (groundTex) { groundTex.wrapS = groundTex.wrapT = THREE.RepeatWrapping; groundTex.repeat.set(20, 20); }
+      const ground = new THREE.Mesh(new THREE.PlaneGeometry(G, G), M(lvl === 0 ? 0x9a9a9a : 0x7d9a55, groundTex)); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+      const stripe = lvl >= 3 ? tex((c, s) => { c.fillStyle = '#fff'; c.fillRect(0, 0, s, s); c.fillStyle = '#c81414'; c.fillRect(0, 0, s, s * .38); c.fillRect(0, s * .62, s, s * .38); }) : null;
+      const crateTex = lvl >= 3 ? tex((c, s) => { c.fillStyle = '#9a7040'; c.fillRect(0, 0, s, s); c.strokeStyle = '#5c3f1e'; c.lineWidth = 10; c.strokeRect(5, 5, s - 10, s - 10); c.beginPath(); c.moveTo(0, 0); c.lineTo(s, s); c.stroke(); }) : null;
+      /* ---------- object factory ---------- */
+      const GEO = { barrel: new THREE.CylinderGeometry(0.6, 0.6, 1.4, lvl >= 3 ? 24 : 12), crate: new THREE.BoxGeometry(1.2, 1.2, 1.2), cone: new THREE.ConeGeometry(0.5, 1.2, 16), rock: new THREE.IcosahedronGeometry(0.8, lvl >= 3 ? 1 : 0), trunk: new THREE.CylinderGeometry(0.2, 0.3, 1.6, 8), leaves: new THREE.ConeGeometry(1.3, 3, 10), block: new THREE.BoxGeometry(1.1, 1.3, 1.1) };
+      const make = (type, color) => {
+        let m;
+        if (lvl === 0) { m = new THREE.Mesh(GEO.block, M(color)); m.position.y = 0.65; }
+        else if (type === 'tree') { m = new THREE.Group(); const t = new THREE.Mesh(GEO.trunk, M(0x6b4a2b)); t.position.y = 0.8; const l = new THREE.Mesh(GEO.leaves, M(0x2f6b34)); l.position.y = 2.9; m.add(t, l); m.traverse(o => o.castShadow = true); }
+        else { m = new THREE.Mesh(GEO[type], M(color, type === 'crate' ? crateTex : (type === 'barrel' && color === 0xc81414) ? stripe : null)); m.position.y = type === 'barrel' ? 0.7 : type === 'crate' ? 0.6 : type === 'cone' ? 0.6 : 0.4; m.castShadow = true; }
+        return m;
+      };
+      const objs = [], place = () => { for (let k = 0; k < 50; k++) { const x = (rng() - 0.5) * (G - 12), z = (rng() - 0.5) * (G - 12); if (!objs.some(o => Math.hypot(o.x - x, o.z - z) < 2.2)) return [x, z]; } return [(rng() - 0.5) * (G - 12), (rng() - 0.5) * (G - 12)]; };
+      const distr = { low: [['crate', 0x9a7040], ['rock', 0x8d8d86], ['tree', 0x2f6b34], ['cone', 0xe8d04a]], medium: [['crate', 0x9a7040], ['rock', 0x8d8d86], ['tree', 0x2f6b34], ['barrel', 0x2e5fb0], ['barrel', 0x3c8c46], ['cone', 0xe08020]], high: [['barrel', 0xe0601a], ['crate', 0xb81c1c], ['barrel', 0x8a1f1f], ['cone', 0xd83a20], ['rock', 0x8d8d86], ['tree', 0x2f6b34]] }[cfg.similarity];
+      const add = (type, color, target) => { const [x, z] = place(), m = make(type, color); m.position.x = x; m.position.z = z; m.rotation.y = rng() * 6.28; const id = objs.length; m.traverse(o => o.userData = { id }); scene.add(m); objs.push({ id, type, target, x, z, m, found: false }); };
+      for (let i = 0; i < cfg.targets; i++) add('barrel', 0xc81414, true);
+      for (let i = 0; i < cfg.distractors; i++) { const [t, c] = K.pick(distr, rng); add(t, c, false); }
+      if (lvl >= 3 && cfg.grass > 0) {          // instanced grass: one draw call for thousands of blades
+        const bg = new THREE.PlaneGeometry(0.08, 0.5); bg.translate(0, 0.25, 0);
+        const gm = new THREE.InstancedMesh(bg, new THREE.MeshLambertMaterial({ color: 0x5f8a3a, side: THREE.DoubleSide }), cfg.grass), d = new THREE.Object3D();
+        for (let i = 0; i < cfg.grass; i++) { d.position.set((rng() - 0.5) * G, 0, (rng() - 0.5) * G); d.rotation.set(0, rng() * 3.14, (rng() - 0.5) * 0.4); d.scale.setScalar(0.6 + rng() * 0.8); d.updateMatrix(); gm.setMatrixAt(i, d.matrix); }
+        scene.add(gm);
+      }
+      const hud = ctx.add(`<div style="position:absolute;top:12px;left:12px;background:#fff;color:#111;padding:8px 12px;border-radius:8px;font-weight:700"></div>`);
+      /* ---------- measurement ---------- */
+      const heat = K.heatmap(480, 480, 4), w2p = v => (v / G + 0.5) * 480;
+      const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(), pickables = objs.map(o => o.m);
+      let found = 0, errors = 0, firstT = null, lastT = null, camPath = 0, lastCam = cam.position.clone(), lastSample = 0, fr = 0, frSec = 0, secStart = 0, fpsMin = Infinity, frames = 0;
+      const camPts = [], clicks = [];
+      let down = null, onset = 0;
+      const pd = e => down = { x: e.clientX, y: e.clientY };
+      const pu = e => {
+        if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return; down = null;
+        const r = renderer.domElement.getBoundingClientRect(); mouse.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+        ray.setFromCamera(mouse, cam); const hit = ray.intersectObjects(pickables, true)[0];
+        const o = hit ? objs[hit.object.userData.id] : null, tt = e.timeStamp - onset;
+        const row = { t: S.t(e.timeStamp), trial: tr + 1, type: o ? o.type : 'ground', id: o ? o.id : null, target: o && o.target ? 1 : 0, x: hit ? K.round(hit.point.x, 2) : null, z: hit ? K.round(hit.point.z, 2) : null };
+        S.stream('click', row); clicks.push(row);
+        if (o && o.target && !o.found) { o.found = true; found++; firstT ??= tt; lastT = tt; o.m.traverse(q => { if (q.material) q.material = new THREE.MeshBasicMaterial({ color: 0x00c060 }); }); }
+        else if (o && !o.target) errors++;
+      };
+      renderer.domElement.addEventListener('pointerdown', pd); renderer.domElement.addEventListener('pointerup', pu);
+      onset = await K.frame(); secStart = onset; S.log('layout_on', { trial: tr + 1, fidelity: fid }, onset);
+      const v = new THREE.Vector3();
+      await new Promise(done => {
+        let prev = onset;
+        const loop = now => {
+          const dt = now - prev; prev = now;
+          if (ctx.aborted || found >= cfg.targets || now - onset > cfg.time_limit_s * 1000) return done();
+          ctl.update(); renderer.render(scene, cam); frames++; fr++;
+          if (now - secStart >= 1000) { fpsMin = Math.min(fpsMin, fr * 1000 / (now - secStart)); fr = 0; secStart = now; }
+          camPath += cam.position.distanceTo(lastCam); lastCam.copy(cam.position);
+          cam.getWorldDirection(v); let vx = null, vz = null;
+          if (v.y < -0.01) { const k = -cam.position.y / v.y; vx = cam.position.x + v.x * k; vz = cam.position.z + v.z * k; if (Math.abs(vx) < G / 2 && Math.abs(vz) < G / 2) heat.add(w2p(vx), w2p(vz), dt); }
+          if (now - lastSample >= 1000 / cfg.cam_hz) { lastSample = now; const row = { t: S.t(now), trial: tr + 1, cam_x: K.round(cam.position.x, 2), cam_y: K.round(cam.position.y, 2), cam_z: K.round(cam.position.z, 2), tgt_x: K.round(ctl.target.x, 2), tgt_z: K.round(ctl.target.z, 2), view_x: K.round(vx, 2), view_z: K.round(vz, 2) }; S.stream('camera', row); camPts.push(row); }
+          hud.textContent = `Found ${found}/${cfg.targets} · ${Math.max(0, cfg.time_limit_s - Math.floor((now - onset) / 1000))} s · ${fid}`;
+          requestAnimationFrame(loop);
+        };
+        requestAnimationFrame(loop);
+      });
+      const dur = (performance.now() - onset) / 1000;
+      S.trial({ fidelity: fid, targets: cfg.targets, distractors: cfg.distractors, similarity: cfg.similarity, found, first_target_ms: K.round(firstT, 0), completion_ms: found === cfg.targets ? K.round(lastT, 0) : null,
+        errors, camera_path_m: K.round(camPath, 1), fps: K.round(frames / dur, 1), fps_min: isFinite(fpsMin) ? K.round(fpsMin, 1) : null });
+      ctx.maps.push({ fid, heat, camPts, clicks, objs: objs.map(o => ({ x: o.x, z: o.z, target: o.target, type: o.type })) });
+      renderer.domElement.removeEventListener('pointerdown', pd); renderer.domElement.removeEventListener('pointerup', pu);
+      ctl.dispose(); renderer.dispose(); renderer.domElement.remove(); hud.remove();
+      scene.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+    }
+  },
+
+  debrief(ctx, el) {
+    const T = ctx.S.trials;
+    el.innerHTML = `<h2>Results</h2><div class="xk-tiles" id="ti"></div>
+     <div class="xk-grid"><div><h3>Search time by fidelity</h3><div id="b1"></div><h3>Frame rate by fidelity</h3><div id="b2"></div>
+       <p class="xk-cap">Frame rate is the price of fidelity. Below ~30 fps, reaction times start to include rendering lag.</p></div>
+     <div><h3>Top-down map of one layout</h3><select id="sel" style="max-width:300px">${(ctx.maps || []).map((m, i) => `<option value="${i}">Layout ${i + 1} — ${m.fid}</option>`).join('')}</select>
+       <div class="xk-fig"><canvas id="map"></canvas></div><p class="xk-cap">Heat = where the screen centre was aimed, weighted by time. Line = camera path. Red dots = targets, grey = other objects, × = clicks.</p></div></div>`;
+    K.tiles(el.querySelector('#ti'), [
+      { label: 'targets found', value: `${T.reduce((s, t) => s + t.found, 0)}/${T.reduce((s, t) => s + t.targets, 0)}` },
+      { label: 'mean completion (s)', value: K.fmt(K.mean(T.map(t => t.completion_ms).filter(v => v != null)) / 1000, 1) },
+      { label: 'errors (wrong clicks)', value: T.reduce((s, t) => s + t.errors, 0) },
+      { label: 'mean camera path (m)', value: K.fmt(K.mean(T.map(t => t.camera_path_m))) }
+    ]);
+    const fids = [...new Set(T.map(t => t.fidelity))], col = ['#7f7f7f', '#0a5cff', '#00a05a', '#e6261f'];
+    K.bars(el.querySelector('#b1'), fids.map((f, i) => ({ label: f, value: K.mean(T.filter(t => t.fidelity === f).map(t => (t.completion_ms ?? ctx.cfg.time_limit_s * 1000) / 1000)), color: col[FID.indexOf(f)] })), { unit: ' s', digits: 1 });
+    K.bars(el.querySelector('#b2'), fids.map(f => ({ label: f, value: K.mean(T.filter(t => t.fidelity === f).map(t => t.fps)), color: col[FID.indexOf(f)] })), { unit: ' fps' });
+    const cv = el.querySelector('#map'), draw = i => {
+      const m = ctx.maps[i]; if (!m) return; const p = v => (v / G + 0.5) * 480;
+      m.heat.render(cv, { radius: 22, background: (c, w, h) => { c.fillStyle = '#e9eee2'; c.fillRect(0, 0, w, h); for (const o of m.objs) { c.fillStyle = o.target ? '#d01818' : '#888'; c.beginPath(); c.arc(p(o.x), p(o.z), o.target ? 5 : 3, 0, 7); c.fill(); } } });
+      const c = cv.getContext('2d'); c.strokeStyle = '#111'; c.lineWidth = 1.5; c.beginPath(); m.camPts.forEach((q, k) => k ? c.lineTo(p(q.cam_x), p(q.cam_z)) : c.moveTo(p(q.cam_x), p(q.cam_z))); c.stroke();
+      c.strokeStyle = '#000'; c.lineWidth = 2; for (const q of m.clicks) if (q.x != null) { const x = p(q.x), y = p(q.z); c.beginPath(); c.moveTo(x - 5, y - 5); c.lineTo(x + 5, y + 5); c.moveTo(x + 5, y - 5); c.lineTo(x - 5, y + 5); c.stroke(); }
+    };
+    el.querySelector('#sel').onchange = e => draw(+e.target.value);
+    draw(0); ctx.figures.push({ name: 'top-down map', canvas: cv });
+  }
+});
+</script>
+</body></html>

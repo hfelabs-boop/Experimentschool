@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stroop mouse tracking</title>
+<meta name="claude:search" content="Mouse-tracking Stroop task: click Start, then move the mouse to the box that names the ink colour. Records the full cursor path and computes kinematics such as maximum deviation, area under the curve and direction changes, with averaged trajectories and a dwell heatmap.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;700;800&family=Heebo:wght@400;700;800&display=swap">
+<link rel="stylesheet" href="../core/expkit.css">
+<style>
+.box{position:absolute;top:24px;width:var(--bw);height:90px;border:3px solid #111;border-radius:10px;background:#eee;display:grid;place-items:center;font:800 26px Figtree,sans-serif;cursor:pointer}
+.startb{position:absolute;left:50%;bottom:28px;transform:translateX(-50%);width:120px;height:56px;border-radius:10px;border:3px solid #111;background:#fff;font:800 18px Figtree,sans-serif;cursor:pointer}
+.word{position:absolute;left:50%;bottom:150px;transform:translateX(-50%);font:800 56px Figtree,sans-serif;letter-spacing:.04em}
+</style>
+</head><body>
+<script src="../core/expkit.js"></script>
+<script src="../core/prompts.js"></script>
+<script>
+{
+const K = ExpKit;
+const COLORS = { RED: '#d7191c', BLUE: '#1f5fd6', GREEN: '#139a43', YELLOW: '#e0b000' };
+K.app({
+  id: 'stroop_mouse', version: '1.0', level: 'L1', color: '#e6261f', title: 'Stroop with mouse tracking',
+  blurb: 'Same classic conflict task, but the hand movement is the data: every cursor sample is kept.',
+  prompt: (window.LAB_PROMPTS || {}).stroop,
+  instructions: `<p>Click <b>START</b> at the bottom. A colour word appears. Move the mouse and click the top box that names the <b>ink colour</b>, not the word.</p>
+  <p>If the word is <span style="color:${COLORS.BLUE};font-weight:800">RED</span> in blue ink, the right answer is BLUE. When word and ink disagree, the hand is often pulled toward the wrong box first — that curve is what mouse tracking measures.</p>
+  <p class="xk-mute">Use a mouse or trackpad. Keep moving; do not stop and think.</p>`,
+  params: [
+    { group: 'Design' },
+    { key: 'trials', label: 'Trials', type: 'number', default: 24, min: 4, max: 200 },
+    { key: 'p_incongruent', label: 'Share of incongruent trials', type: 'number', default: 0.5, min: 0, max: 1, step: 0.05, help: 'Incongruent = word and ink colour differ.' },
+    { key: 'neutral', label: 'Add neutral trials (XXXX in colour)', type: 'bool', default: false },
+    { group: 'Movement' },
+    { key: 'onset', label: 'Stimulus appears', type: 'select', options: ['on start click', 'after movement starts'], default: 'on start click', help: '"After movement starts" forces people to decide while moving — curves become clearer.' },
+    { key: 'move_px', label: 'Movement needed to show stimulus', unit: 'px', type: 'number', default: 30 },
+    { key: 'slow_ms', label: 'Warn "move faster" if initiation is slower than', unit: 'ms', type: 'number', default: 400 },
+    { key: 'box_w', label: 'Response box width', unit: 'px', type: 'number', default: 200 },
+    { group: 'Analysis' },
+    { key: 'pause_ms', label: 'Gap between samples that counts as a pause', unit: 'ms', type: 'number', default: 100 },
+    { key: 'feedback', label: 'Show correct / wrong after each trial', type: 'bool', default: true }
+  ],
+  presets: {
+    'Classic (click onset)': { onset: 'on start click' },
+    'Dynamic start (stronger curves)': { onset: 'after movement starts', move_px: 30 },
+    'With neutral baseline': { neutral: true, trials: 36 }
+  },
+  measures: [
+    { name: 'word / ink', unit: 'text', desc: 'Colour word shown and the ink it was printed in.' },
+    { name: 'condition', unit: 'category', desc: 'congruent | incongruent | neutral' },
+    { name: 'correct_side / chosen_side', unit: 'L/R', desc: 'Where the right answer was, and which box was clicked.' },
+    { name: 'rt_ms', unit: 'ms', desc: 'Stimulus onset to the click on a response box.' },
+    { name: 'initiation_ms', unit: 'ms', desc: 'Onset to the first clear movement (1% of the start-to-target distance).' },
+    { name: 'max_deviation', unit: 'normalised', desc: 'Largest perpendicular distance from the straight start→target line. Positive = toward the other box. Space: start = (0,0), boxes at x = ±1, y = −1.5.' },
+    { name: 'auc', unit: 'normalised²', desc: 'Area between the path and the straight line (signed, toward the other box = positive).' },
+    { name: 'x_flips', unit: 'count', desc: 'Left/right direction reversals — a sign of changing your mind.' },
+    { name: 'path_length / efficiency', unit: 'normalised / 0–1', desc: 'Distance travelled; straight distance divided by distance travelled (1 = perfectly straight).' },
+    { name: 'peak_velocity', unit: 'normalised/s', desc: 'Fastest speed between two samples.' },
+    { name: 'pauses', unit: 'count', desc: 'Gaps between samples longer than the pause setting (cursor standing still).' },
+    { name: 'trajectory stream', unit: 'rows', desc: 'One row per mouse sample: trial, t_ms (from onset), x_px, y_px, x_norm, y_norm (remapped so the chosen box is on the right).' }
+  ],
+
+  async run(ctx) {
+    const { S, cfg, rng, stage } = ctx;
+    stage.style.setProperty('--bw', cfg.box_w + 'px');
+    const tracker = K.mouseTracker(stage); ctx.tracker = tracker; ctx.cleanup = () => tracker.stop();
+    const names = Object.keys(COLORS);
+    const plan = [];
+    for (let i = 0; i < cfg.trials; i++) {
+      const r = rng(), cond = cfg.neutral && r < 1 / 3 ? 'neutral' : (rng() < cfg.p_incongruent ? 'incongruent' : 'congruent');
+      const pair = K.shuffle(names, rng).slice(0, 2), ink = pair[0], other = pair[1];
+      plan.push({ cond, ink, other, word: cond === 'congruent' ? ink : cond === 'incongruent' ? other : 'XXXX', inkLeft: rng() < 0.5 });
+    }
+    ctx.trajs = [];
+    for (let i = 0; i < plan.length && !ctx.aborted; i++) {
+      const p = plan[i]; ctx.clear();
+      const W = stage.clientWidth, H = stage.clientHeight;
+      const left = ctx.add(`<div class="box" data-aoi="left" style="left:24px">${p.inkLeft ? p.ink : p.other}</div>`);
+      const right = ctx.add(`<div class="box" data-aoi="right" style="right:24px">${p.inkLeft ? p.other : p.ink}</div>`);
+      const startB = ctx.add(`<button class="startb" data-aoi="start">START</button>`);
+      await new Promise(r => { startB.onclick = r; });
+      if (ctx.aborted) break;
+      /* geometry for normalisation: start centre → box centres */
+      const sr = startB.getBoundingClientRect(), lr = left.getBoundingClientRect(), rr = right.getBoundingClientRect(), st = stage.getBoundingClientRect();
+      const sx = sr.left + sr.width / 2 - st.left, sy = sr.top + sr.height / 2 - st.top;
+      const rx = rr.left + rr.width / 2 - st.left, by = lr.top + lr.height / 2 - st.top;
+      const ux = rx - sx, uy = sy - by;
+      const norm = q => ({ t: q.t, x: (q.x - sx) / ux, y: -(sy - q.y) / uy * 1.5 });
+      startB.remove();
+      const pts = tracker.begin();
+      const clickT = performance.now();
+      if (cfg.onset.startsWith('after')) {      // wait until the hand has moved up by move_px
+        await new Promise(res => { const h = () => { const q = pts[pts.length - 1]; if (q && sy - q.y > cfg.move_px) { stage.removeEventListener('pointermove', h); res(); } }; stage.addEventListener('pointermove', h); });
+      }
+      const word = ctx.add(`<div class="word" style="color:${COLORS[p.ink]}">${p.word}</div>`);
+      const onset = await K.frame();
+      S.log('stimulus_on', { trial: i + 1 }, onset);
+      const resp = await new Promise(res => { const h = e => { const a = e.target.closest('[data-aoi]'); if (a && (a.dataset.aoi === 'left' || a.dataset.aoi === 'right')) { stage.removeEventListener('pointerdown', h); res({ side: a.dataset.aoi, t: e.timeStamp }); } }; stage.addEventListener('pointerdown', h); });
+      const raw = tracker.end();
+      const correctSide = p.inkLeft ? 'left' : 'right', correct = resp.side === correctSide;
+      /* remap so the chosen box is always on the right: x → −x when the left box was chosen */
+      const flip = resp.side === 'left' ? -1 : 1;
+      /* the path runs from the start click (0,0) to the response click, as in MouseTracker */
+      const np = [{ t: clickT, x: 0, y: 0 }].concat(raw.filter(q => q.t > clickT).map(norm).map(q => ({ t: q.t, x: q.x * flip, y: q.y })));
+      const kin = K.kinematics(np, { t0: onset, end: { x: 1, y: -1.5 }, pauseMs: cfg.pause_ms });
+      for (const q of raw) S.stream('trajectory', { trial: i + 1, t_ms: K.round(q.t - onset, 2), x_px: K.round(q.x, 1), y_px: K.round(q.y, 1), x_norm: K.round((q.x - sx) / ux * flip, 4), y_norm: K.round(-(sy - q.y) / uy * 1.5, 4) });
+      S.trial({ word: p.word, ink: p.ink, condition: p.cond, correct_side: correctSide, chosen_side: resp.side, correct: correct ? 1 : 0,
+        rt_ms: K.round(resp.t - onset, 1), start_to_onset_ms: K.round(onset - clickT, 1), ...kin });
+      ctx.trajs.push({ cond: p.cond, correct, pts: np, raw });
+      ctx.geom = { W, H, sx, sy, lr: [lr.left - st.left, lr.top - st.top, lr.width, lr.height], rr: [rr.left - st.left, rr.top - st.top, rr.width, rr.height] };
+      word.remove();
+      if (cfg.feedback) { const f = ctx.add(`<div class="xk-center" style="font:800 36px Figtree;color:${correct ? '#063' : '#900'}">${correct ? 'Correct' : 'Wrong'}${kin.initiation_ms > cfg.slow_ms ? '<br><span style="font-size:20px">Start moving sooner</span>' : ''}</div>`); await ctx.wait(500); f.remove(); }
+    }
+  },
+
+  debrief(ctx, el) {
+    const T = ctx.S.trials, ok = T.filter(t => t.correct);
+    const by = c => ok.filter(t => t.condition === c), mean = (c, k) => K.mean(by(c).map(t => t[k]).filter(v => v != null));
+    el.innerHTML = `<h2>Results</h2><div class="xk-tiles" id="ti"></div>
+     <div class="xk-grid"><div><h3>Mean trajectories (correct trials)</h3><div class="xk-fig" id="tr"></div>
+       <p class="xk-cap">Thin lines = single trials, thick = average over 101 time steps. All paths are flipped so the chosen box is on the right; a bulge to the left is attraction to the other answer.</p></div>
+     <div><h3>Where the cursor spent time</h3><div class="xk-fig"><canvas id="hm"></canvas></div>
+       <p class="xk-cap">Dwell heatmap of the whole session: every sample weighted by how long the cursor stayed there. Red = longest.</p></div></div>
+     <div class="xk-grid"><div><h3>Maximum deviation by condition</h3><div id="b1"></div></div><div><h3>Response time by condition</h3><div id="b2"></div></div></div>`;
+    K.tiles(el.querySelector('#ti'), [
+      { label: 'accuracy', value: K.fmt(T.filter(t => t.correct).length / Math.max(1, T.length) * 100) + '%' },
+      { label: 'Stroop effect, RT (ms)', value: K.fmt(mean('incongruent', 'rt_ms') - mean('congruent', 'rt_ms')) },
+      { label: 'Stroop effect, max deviation', value: K.fmt(mean('incongruent', 'max_deviation') - mean('congruent', 'max_deviation'), 3) },
+      { label: 'mean x-flips (incongruent)', value: K.fmt(mean('incongruent', 'x_flips'), 2) },
+      { label: 'mean initiation (ms)', value: K.fmt(K.mean(ok.map(t => t.initiation_ms).filter(v => v != null))) }
+    ]);
+    const col = { congruent: '#0a5cff', incongruent: '#e6261f', neutral: '#00a05a' }, paths = [];
+    for (const tr of ctx.trajs.filter(t => t.correct)) paths.push({ pts: tr.pts.map(q => ({ x: q.x, y: q.y })), color: col[tr.cond], opacity: 0.18, width: 0.012 });
+    for (const c of Object.keys(col)) {
+      const tn = ctx.trajs.filter(t => t.correct && t.cond === c).map(t => K.timeNormalize(t.pts)).filter(a => a.length);
+      if (tn.length) paths.push({ pts: tn[0].map((_, i) => ({ x: K.mean(tn.map(a => a[i].x)), y: K.mean(tn.map(a => a[i].y)) })), color: col[c], opacity: 1, width: 0.035 });
+    }
+    K.paths(el.querySelector('#tr'), { x0: -1.6, y0: -1.9, w: 3.2, h: 2.15,
+      under: `<rect x="-1.25" y="-1.75" width=".5" height=".5" fill="none" stroke="currentColor" stroke-width=".01"/><rect x=".75" y="-1.75" width=".5" height=".5" fill="none" stroke="currentColor" stroke-width=".01"/><text x="1" y="-1.8" text-anchor="middle" font-size=".09">chosen</text><text x="-1" y="-1.8" text-anchor="middle" font-size=".09">other</text><circle cx="0" cy="0" r=".04"/><line x1="0" y1="0" x2="1" y2="-1.5" stroke="currentColor" stroke-dasharray=".03" stroke-width=".008"/>`,
+      over: `<g font-size=".08">${Object.entries(col).map(([k, v], i) => `<rect x="-1.55" y="${-0.35 + i * 0.12}" width=".07" height=".07" fill="${v}"/><text x="-1.44" y="${-0.29 + i * 0.12}">${k}</text>`).join('')}</g>`, paths });
+    const g = ctx.geom, cv = el.querySelector('#hm');
+    if (g && ctx.tracker) {
+      const hm = K.heatmap(g.W, g.H, 6); hm.addPath(ctx.tracker.all);
+      hm.render(cv, { radius: 30, background: (c, w, h) => { c.fillStyle = '#7f7f7f'; c.fillRect(0, 0, w, h); c.strokeStyle = '#111'; c.lineWidth = 3; c.strokeRect(...g.lr); c.strokeRect(...g.rr); c.strokeRect(g.sx - 60, g.sy - 28, 120, 56); } });
+      ctx.figures.push({ name: 'dwell heatmap', canvas: cv });
+    }
+    const conds = ['congruent', 'incongruent'].concat(by('neutral').length ? ['neutral'] : []);
+    K.bars(el.querySelector('#b1'), conds.map(c => ({ label: c, value: mean(c, 'max_deviation'), color: col[c] })), { digits: 3 });
+    K.bars(el.querySelector('#b2'), conds.map(c => ({ label: c, value: mean(c, 'rt_ms'), color: col[c] })), { unit: ' ms' });
+  }
+});
+}
+</script>
+</body></html>

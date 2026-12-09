@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dual task — tracking + detection</title>
+<meta name="claude:search" content="Dual-task workload demo: keep a drifting cursor on a target with the mouse (compensatory tracking) while responding to detection-response-task signals. Blocks for single and dual task, workload ratings, tracking error and dual-task cost in the debrief.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;700;800&family=Heebo:wght@400;700;800&display=swap">
+<link rel="stylesheet" href="../core/expkit.css">
+</head><body>
+<script src="../core/expkit.js"></script>
+<script src="../core/prompts.js"></script>
+<script>
+{
+const K = ExpKit;
+const BANDS = { low: [0.07, 0.13, 0.19], medium: [0.11, 0.23, 0.37, 0.53], high: [0.17, 0.31, 0.53, 0.79, 1.1] };
+K.app({
+  id: 'dual_task', version: '1.0', level: 'L2', color: '#ffb400', title: 'Dual task — tracking + detection',
+  blurb: 'Primary task + secondary task + a workload rating: the basic shape of every workload study.',
+  prompt: (window.LAB_PROMPTS || {}).dual,
+  instructions: `<p><b>Primary task — tracking.</b> A black ring drifts away from the centre cross. Move the mouse to push it back and keep it inside the circle.</p>
+  <p><b>Secondary task — detection (DRT).</b> In some blocks a red square flashes (or a beep sounds) every few seconds. Press <b>Space</b> as soon as you notice it.</p>
+  <p>After each block you rate your overall workload from 0 to 100.</p>
+  <p class="xk-mute">DRT = Detection Response Task (ISO 17488), a standard way to measure spare attention. Slower DRT answers = less spare capacity.</p>`,
+  params: [
+    { group: 'Blocks' },
+    { key: 'blocks', label: 'Block order', type: 'text', default: 'track,drt,dual', help: 'Comma list of: track (tracking only), drt (detection only), dual (both).' },
+    { key: 'block_s', label: 'Block length', unit: 's', type: 'number', default: 30, min: 10, max: 300 },
+    { key: 'rate', label: 'Workload rating after each block', type: 'bool', default: true },
+    { group: 'Tracking difficulty' },
+    { key: 'band', label: 'Disturbance speed (frequency band)', type: 'select', options: ['low', 'medium', 'high'], default: 'medium', help: 'Sum of sine waves; higher band = faster, harder drift.' },
+    { key: 'amp', label: 'Disturbance size', unit: '% of screen height', type: 'number', default: 22, min: 2, max: 45 },
+    { key: 'target_r', label: 'Target circle radius', unit: 'px', type: 'number', default: 45 },
+    { key: 'gain', label: 'Mouse gain', type: 'number', default: 1, min: 0.2, max: 3, step: 0.1, help: 'How far the ring moves per pixel of mouse movement.' },
+    { group: 'Detection task (DRT)' },
+    { key: 'drt_mode', label: 'Signal', type: 'select', options: ['visual', 'audio'], default: 'visual' },
+    { key: 'drt_min', label: 'Shortest gap between signals', unit: 'ms', type: 'number', default: 3000 },
+    { key: 'drt_max', label: 'Longest gap between signals', unit: 'ms', type: 'number', default: 5000 },
+    { key: 'drt_show', label: 'Signal shown for (or until answered)', unit: 'ms', type: 'number', default: 1000 },
+    { key: 'drt_valid', label: 'Answers count if faster than', unit: 'ms', type: 'number', default: 2500, help: 'ISO 17488: hits are answers between 100 and 2500 ms.' },
+    { group: 'Recording' },
+    { key: 'sample_hz', label: 'Tracking samples stored per second', unit: 'Hz', type: 'number', default: 30, min: 5, max: 120 }
+  ],
+  presets: {
+    'Quick look (20 s blocks)': { block_s: 20 },
+    'Workload ladder': { blocks: 'track,dual', band: 'low', block_s: 40 },
+    'Hard dual (high band, audio DRT)': { band: 'high', drt_mode: 'audio', blocks: 'track,drt,dual,dual' }
+  },
+  measures: [
+    { name: 'mode', unit: 'category', desc: 'track | drt | dual' },
+    { name: 'rms_error_px', unit: 'px', desc: 'Root-mean-square distance between ring and centre: square each distance, average, take the square root. Lower = better tracking.' },
+    { name: 'time_on_target_pct', unit: '%', desc: 'Share of samples with the ring inside the target circle.' },
+    { name: 'drt_signals / drt_hits / drt_hit_rate', unit: 'count / count / %', desc: 'Signals shown, answered in time, and the share answered.' },
+    { name: 'drt_mean_rt_ms', unit: 'ms', desc: 'Mean time from signal to Space, hits only.' },
+    { name: 'workload', unit: '0–100', desc: 'Single overall workload rating after the block (one item; NASA-TLX would use six).' },
+    { name: 'tracking stream', unit: 'rows', desc: 't, block, ring x/y and disturbance x/y relative to centre (px), error (px).' },
+    { name: 'drt stream', unit: 'rows', desc: 'One row per signal: onset t, rt_ms, hit (1/0).' }
+  ],
+
+  async run(ctx) {
+    const { S, cfg, rng, stage } = ctx;
+    const blocks = cfg.blocks.split(',').map(s => s.trim()).filter(s => ['track', 'drt', 'dual'].includes(s));
+    const freqs = BANDS[cfg.band] || BANDS.medium, phases = freqs.map(() => [rng() * 6.28, rng() * 6.28]);
+    let ac = null; if (cfg.drt_mode === 'audio') { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { } }
+    const beep = () => { if (!ac) return; const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = 880; g.gain.value = 0.2; o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + 0.12); };
+    ctx.series = [];
+    for (let b = 0; b < blocks.length && !ctx.aborted; b++) {
+      const mode = blocks[b], doTrack = mode !== 'drt', doDrt = mode !== 'track';
+      await ctx.message(`<h2>Block ${b + 1} of ${blocks.length}: ${mode === 'dual' ? 'tracking + detection' : mode === 'track' ? 'tracking only' : 'detection only'}</h2><p>${doTrack ? 'Keep the ring inside the circle with the mouse. ' : ''}${doDrt ? 'Press Space when the ' + (ac ? 'beep sounds.' : 'red square appears.') : ''}</p>`, 'Start block (space)');
+      const cv = ctx.add(`<canvas style="position:absolute;inset:0;width:100%;height:100%"></canvas>`), c = cv.getContext('2d');
+      const W = cv.width = stage.clientWidth, H = cv.height = stage.clientHeight, cx = W / 2, cy = H / 2, A = cfg.amp / 100 * H;
+      let mx = cx, my = cy; const pm = e => { const r = stage.getBoundingClientRect(); mx = e.clientX - r.left; my = e.clientY - r.top; }; stage.addEventListener('pointermove', pm);
+      let mx0 = null, my0 = null;
+      const errs = [], ser = []; let onT = 0, n = 0, lastSample = 0;
+      const drt = []; let sig = null, nextSig = performance.now() + cfg.drt_min + rng() * (cfg.drt_max - cfg.drt_min);
+      const kh = e => { if (e.key !== ' ' || !doDrt) return; e.preventDefault(); if (sig && !sig.rt) { const rt = e.timeStamp - sig.on; sig.rt = rt; sig.hit = rt >= 100 && rt <= cfg.drt_valid ? 1 : 0; } else S.log('drt_false_press', {}, e.timeStamp); };
+      addEventListener('keydown', kh);
+      const t0 = performance.now(), tEnd = t0 + cfg.block_s * 1000;
+      await new Promise(done => {
+        const loop = now => {
+          if (ctx.aborted || now >= tEnd) return done();
+          const ts = (now - t0) / 1000;
+          let dx = 0, dy = 0; freqs.forEach((f, i) => { dx += Math.sin(6.283 * f * ts + phases[i][0]); dy += Math.sin(6.283 * f * 1.07 * ts + phases[i][1]); });
+          dx = dx / freqs.length * A * 1.6; dy = dy / freqs.length * A * 1.6;
+          if (mx0 == null) { mx0 = mx; my0 = my; }
+          const ux = (mx - mx0) * cfg.gain, uy = (my - my0) * cfg.gain;
+          const x = cx + dx + ux, y = cy + dy + uy, err = Math.hypot(x - cx, y - cy);
+          c.fillStyle = '#7f7f7f'; c.fillRect(0, 0, W, H);
+          if (doTrack) {
+            c.strokeStyle = '#fff'; c.lineWidth = 3; c.beginPath(); c.arc(cx, cy, cfg.target_r, 0, 7); c.stroke();
+            c.beginPath(); c.moveTo(cx - 12, cy); c.lineTo(cx + 12, cy); c.moveTo(cx, cy - 12); c.lineTo(cx, cy + 12); c.stroke();
+            c.strokeStyle = '#111'; c.lineWidth = 5; c.beginPath(); c.arc(x, y, 16, 0, 7); c.stroke();
+            errs.push(err); n++; if (err <= cfg.target_r) onT++;
+            if (now - lastSample >= 1000 / cfg.sample_hz) { lastSample = now; S.stream('tracking', { t: S.t(now), block: b + 1, x: K.round(x - cx), y: K.round(y - cy), dist_x: K.round(dx), dist_y: K.round(dy), error: K.round(err, 1) }); ser.push({ x: ts, y: err }); }
+          }
+          if (doDrt) {
+            if (!sig && now >= nextSig) { sig = { on: now, rt: null, hit: 0 }; beep(); S.log('drt_on', { block: b + 1 }, now); }
+            if (sig) {
+              const age = now - sig.on;
+              if (!sig.rt && age < cfg.drt_show && !ac) { c.fillStyle = '#e6261f'; c.fillRect(W - 90, 30, 50, 50); }
+              if (sig.rt || age > cfg.drt_valid) { drt.push(sig); S.stream('drt', { t: S.t(sig.on), block: b + 1, mode, rt_ms: K.round(sig.rt, 1), hit: sig.hit }); sig = null; nextSig = now + cfg.drt_min + rng() * (cfg.drt_max - cfg.drt_min); }
+            }
+          }
+          requestAnimationFrame(loop);
+        };
+        requestAnimationFrame(loop);
+      });
+      removeEventListener('keydown', kh); stage.removeEventListener('pointermove', pm); cv.remove();
+      if (ctx.aborted) break;
+      const hits = drt.filter(s => s.hit);
+      const row = { mode, block_s: cfg.block_s, band: cfg.band,
+        rms_error_px: doTrack ? K.round(Math.sqrt(K.mean(errs.map(e => e * e))), 1) : null,
+        time_on_target_pct: doTrack ? K.round(onT / Math.max(1, n) * 100, 1) : null,
+        drt_signals: doDrt ? drt.length : null, drt_hits: doDrt ? hits.length : null,
+        drt_hit_rate: doDrt ? K.round(hits.length / Math.max(1, drt.length) * 100, 1) : null,
+        drt_mean_rt_ms: doDrt ? K.round(K.mean(hits.map(s => s.rt)), 1) : null };
+      if (cfg.rate) row.workload = await ctx.rating(`Block ${b + 1}: how much overall workload did you feel?`);
+      S.trial(row); ctx.series.push({ name: `block ${b + 1} (${mode})`, points: ser });
+    }
+  },
+
+  debrief(ctx, el) {
+    const T = ctx.S.trials, m = (mode, k) => K.mean(T.filter(t => t.mode === mode && t[k] != null).map(t => t[k]));
+    const cost = (a, b) => isFinite(a) && isFinite(b) && a ? K.fmt((b - a) / a * 100) + '%' : '—';
+    el.innerHTML = `<h2>Results</h2><div class="xk-tiles" id="ti"></div>
+     <h3>Tracking error over time</h3><div class="xk-fig" id="c1"></div><p class="xk-cap">Distance between ring and centre, sampled at ${ctx.cfg.sample_hz} Hz. Dual-task blocks usually sit higher.</p>
+     <div class="xk-grid"><div><h3>RMS tracking error (px)</h3><div id="b1"></div></div><div><h3>Detection RT (ms)</h3><div id="b2"></div></div></div>
+     <h3>Workload rating (0–100)</h3><div id="b3"></div>
+     <details class="xk-raw"><summary>Dual-task cost, step by step</summary><p>Cost = (dual − single) / single × 100.</p><ol>
+       <li>Tracking: (${K.fmt(m('dual', 'rms_error_px'), 1)} − ${K.fmt(m('track', 'rms_error_px'), 1)}) / ${K.fmt(m('track', 'rms_error_px'), 1)} × 100 = ${cost(m('track', 'rms_error_px'), m('dual', 'rms_error_px'))}</li>
+       <li>Detection RT: (${K.fmt(m('dual', 'drt_mean_rt_ms'))} − ${K.fmt(m('drt', 'drt_mean_rt_ms'))}) / ${K.fmt(m('drt', 'drt_mean_rt_ms'))} × 100 = ${cost(m('drt', 'drt_mean_rt_ms'), m('dual', 'drt_mean_rt_ms'))}</li></ol></details>`;
+    K.tiles(el.querySelector('#ti'), [
+      { label: 'tracking cost in dual (RMS error)', value: cost(m('track', 'rms_error_px'), m('dual', 'rms_error_px')) },
+      { label: 'detection cost in dual (RT)', value: cost(m('drt', 'drt_mean_rt_ms'), m('dual', 'drt_mean_rt_ms')) },
+      { label: 'DRT hit rate, dual', value: K.fmt(m('dual', 'drt_hit_rate')) + '%' },
+      { label: 'time on target, dual', value: K.fmt(m('dual', 'time_on_target_pct')) + '%' }
+    ]);
+    K.chart(el.querySelector('#c1'), { xLabel: 'time in block (s)', yLabel: 'error (px)', series: ctx.series.filter(s => s.points.length).map(s => ({ ...s, type: 'line', width: 1.5 })) });
+    const C = { track: '#0a5cff', drt: '#00a05a', dual: '#e6261f' }, modes = ['track', 'drt', 'dual'];
+    K.bars(el.querySelector('#b1'), modes.filter(x => isFinite(m(x, 'rms_error_px'))).map(x => ({ label: x, value: m(x, 'rms_error_px'), color: C[x] })), { digits: 1 });
+    K.bars(el.querySelector('#b2'), modes.filter(x => isFinite(m(x, 'drt_mean_rt_ms'))).map(x => ({ label: x, value: m(x, 'drt_mean_rt_ms'), color: C[x] })), { unit: ' ms' });
+    K.bars(el.querySelector('#b3'), modes.filter(x => isFinite(m(x, 'workload'))).map(x => ({ label: x, value: m(x, 'workload'), color: C[x] })));
+  }
+});
+}
+</script>
+</body></html>

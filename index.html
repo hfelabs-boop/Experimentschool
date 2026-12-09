@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>מעבדת פרומפטים לניסויים</title>
+<meta name="claude:search" content="A Hebrew learning site and repository for writing AI prompts that build browser experiments: a ladder of seven working demos from a vigilance task, N-back and mouse-tracking Stroop through a dual task to Three.js mental rotation, a 3D search scene and an OpenStreetMap city with layers. Includes a master prompt, prompts per layer (settings, measurement, mouse kinematics, heatmap, export, debrief, layer panel), a measures reference with worked numbers and a glossary. Styled like a metro map.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;700;800&family=Heebo:wght@400;500;800&display=swap">
+<style>
+/* VOICE: a clear teaching handbook — confident, practical, every term explained.
+   IDEA: a metro map — one line climbs from simple to rich fidelity; four coloured lines (settings, measurement, data, debrief) run through every station.
+   PICTURE: the metro diagram in the first screen, stations open the demos.
+   COLOUR and TYPE: white, metro red/blue/amber/green, black; night #0e1116. Figtree 800 + Heebo for Hebrew.
+   LAYOUT: map first, then master prompt, ladder, layer prompts, tuning, measures, repo, glossary. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#0d0f12,#eef1f5);--mute:light-dark(#555c66,#9aa3ae);--line:light-dark(#e3e5e8,#262c35);--panel:light-dark(#f5f6f8,#161a21);--code:light-dark(#0e1116,#05070a);
+--red:#e6261f;--blue:#0a5cff;--amber:#ffb400;--green:#00a05a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Figtree,Heebo,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Figtree,Heebo,sans-serif;font-weight:800;line-height:1.1;text-wrap:balance;margin:0}
+h2{font-size:clamp(28px,3.6vw,40px);margin-bottom:12px}h3{font-size:20px;margin:0 0 6px}
+a{color:var(--blue)}.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}.wrap{max-width:1240px;margin:auto}
+.mute{color:var(--mute)}.lede{max-width:70ch;font-size:18px}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}html{scroll-padding-top:72px}
+.btn{min-height:44px;padding:8px 16px;border-radius:22px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);font:700 15px Figtree,Heebo,sans-serif;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+.btn:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+.nav{display:flex;gap:6px;padding:10px max(5vw,16px);border-bottom:1px solid var(--line);background:var(--bg);overflow-x:auto;z-index:5}
+.nav a{flex:none;text-decoration:none;color:var(--ink);font-weight:700;font-size:15px;padding:8px 12px;border-radius:18px}
+.nav a:hover{background:var(--panel)}
+@media(min-width:900px){.nav{position:sticky;top:0}}
+.hero h1{font-size:clamp(34px,5vw,52px)}
+.legend{display:flex;flex-wrap:wrap;gap:8px 18px;margin:16px 0 4px;font-size:15px}
+.legend span{display:inline-flex;align-items:center;gap:8px}.legend i{width:28px;height:8px;border-radius:4px;display:inline-block}
+.map{margin-top:8px}.map svg{display:block;width:100%;min-width:720px;height:auto}
+.map a{cursor:pointer}.map a:hover .cap{fill:var(--amber)}
+.map text{fill:var(--ink);font-family:Figtree,Heebo,sans-serif}
+</style>
+<nav class="nav scroll" aria-label="ניווט">
+ <a href="#master">הפרומפט הבסיסי</a><a href="#ladder">סולם הנאמנות</a><a href="#layers">פרומפטים לפי שכבה</a><a href="#tuning">כיוונון ותיקון</a><a href="#measures">מדדים ונוסחאות</a><a href="#repo">מבנה הריפו</a><a href="#glossary">מילון מונחים</a>
+</nav>
+<header class="band hero"><div class="wrap">
+ <h1>מעבדת פרומפטים לניסויים</h1>
+ <p class="lede">איך כותבים ל-AI את הפרומפט שבונה ניסוי אמיתי — ממשימת תגובה פשוטה ועד עיר תלת-ממדית ממפות OpenStreetMap עם שכבות. כל תחנה במפה היא אפליקציה עובדת, ולצידה הפרומפט שבנה אותה.</p>
+ <div class="legend" aria-label="מקרא קווים">
+  <span><i style="background:var(--amber)"></i>שכבת הגדרות (פרמטרים, פריסטים)</span>
+  <span><i style="background:var(--red)"></i>שכבת מדידה (זמנים, לחיצות, עכבר)</span>
+  <span><i style="background:var(--green)"></i>שכבת נתונים וייצוא</span>
+  <span><i style="background:var(--blue)"></i>שכבת תחקור (Debrief)</span>
+ </div>
+ <p class="mute" style="margin:0">ארבעת הקווים עוברים בכל תחנה: לכל ניסוי, פשוט או מורכב, יש את אותן ארבע שכבות. רק המשימה ורמת הנאמנות החזותית משתנות. לחצו על תחנה כדי לפתוח את הדמו.</p>
+ <div class="map scroll"><svg viewBox="0 0 1000 330" dir="ltr" style="direction:ltr" role="img" aria-label="מפת קו: שבע תחנות מניסוי פשוט לסימולציה מורכבת" id="metro"></svg></div>
+</div></header>
+
+<style>
+.how{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:8px}
+.how div{border-top:6px solid var(--c);padding-top:12px}
+.how b{font-size:20px;display:block;margin-bottom:4px}
+@media(max-width:760px){.how{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band" style="background:var(--panel)"><div class="wrap">
+ <h2>איך משתמשים במעבדה</h2>
+ <div class="how">
+  <div style="--c:var(--red)"><b>1. נסו את הדמו</b>פתחו תחנה, הריצו את הניסוי (או "Autopilot" — משתתף מדומה שמריץ הכול תוך שניות), ועברו על מסך התחקור והייצוא.</div>
+  <div style="--c:var(--amber)"><b>2. קראו את הפרומפט</b>בכל דמו יש כפתור "Show prompt". השוו בין מה שכתוב בפרומפט לבין מה שנבנה — זו הדרך הכי מהירה ללמוד מה חשוב לכתוב.</div>
+  <div style="--c:var(--green)"><b>3. הרכיבו פרומפט משלכם</b>קחו את הפרומפט הבסיסי, מלאו את שאלת המחקר והמשימה, והוסיפו רק את שכבות הפרומפט שאתם צריכים. אחר כך כוונו בצעדים קטנים.</div>
+ </div>
+</div></section>
+
+<style>
+.anat{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:32px;align-items:start}
+@media(max-width:900px){.anat{grid-template-columns:minmax(0,1fr)}}
+@media(min-width:901px){.anat>.pbox{position:sticky;top:72px}.anat>.pbox pre{max-height:calc(100vh - 140px)}}
+.blocks{list-style:none;padding:0;margin:0;counter-reset:b}
+.blocks li{counter-increment:b;display:grid;grid-template-columns:40px minmax(0,1fr);gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.blocks li::before{content:counter(b);width:32px;height:32px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-weight:800}
+.blocks b{display:block}
+.must{background:var(--panel);border-radius:12px;padding:16px 18px;margin-top:18px}
+.must ol{margin:6px 0 0;padding-inline-start:22px}
+.pbox{background:var(--code);color:#e9edf2;border-radius:12px;overflow:hidden}
+.pbox header{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px 8px 14px;background:#ffffff14;direction:ltr}
+.pbox header span{font:700 14px Figtree,sans-serif}
+.pbox .btn{background:#fff;color:#111;border-color:#fff;min-height:36px;padding:4px 14px}
+.pbox pre{margin:0;padding:14px 16px;max-height:520px;overflow:auto;direction:ltr;text-align:left;font:13.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap}
+</style>
+<section class="band" id="master"><div class="wrap">
+ <h2>הפרומפט הבסיסי: עשרה בלוקים שכל ניסוי צריך</h2>
+ <p class="lede">הטעות הנפוצה היא לכתוב רק את המשימה ("תבנה לי N-back"). ה-AI ימלא את כל השאר בניחושים — ותקבלו ניסוי שאי אפשר לנתח. פרומפט טוב מגדיר גם את מה שהמשתתף לא רואה: איך מודדים, מה שומרים, ואיך בודקים.</p>
+ <div class="anat">
+  <div>
+   <ol class="blocks">
+    <li><div><b>שאלת מחקר</b>משפט אחד, משתנה בלתי תלוי (מה אתם משנים), משתנה תלוי (מה אתם מודדים), ומבנה (כל משתתף בכל התנאים או קבוצות נפרדות).</div></li>
+    <li><div><b>משימה וציר זמן של ניסיון</b>מה רואים ועושים, שלב אחרי שלב, עם זמנים במילישניות. מה נחשב תגובה נכונה.</div></li>
+    <li><div><b>מסכים וזרימה</b>הגדרות → הוראות → תרגול → בלוקים → דירוג → תחקור. מקש Esc עוצר ושומר.</div></li>
+    <li><div><b>כללים טכניים</b>קובץ HTML אחד, בלי שלב בנייה, ספריות בגרסה נעולה, תזמון לפי performance.now ותחילת גירוי לפי הפריים הראשון שצויר.</div></li>
+    <li><div><b>שכבת הגדרות</b>אף מספר לא קשיח בקוד. טופס שנבנה מרשימת פרמטרים, פריסטים, ייצוא והדבקה של JSON.</div></li>
+    <li><div><b>שכבת מדידה</b>מה נרשם: מקשים, לחיצות, אירועי גירוי, איבוד פוקוס, דגימות עכבר — כולם עם חותמת זמן.</div></li>
+    <li><div><b>נתונים וייצוא</b>שלוש טבלאות (ניסיונות, אירועים, זרמים רציפים) + JSON מלא + מילון נתונים. שמות קבצים קבועים.</div></li>
+    <li><div><b>שכבת תחקור</b>המספרים שעונים על שאלת המחקר, גרף לכל משתנה, וחישוב מוצג עם המספרים של הריצה.</div></li>
+    <li><div><b>בדיקות איכות</b>טייס אוטומטי, טיפול באין-תגובה, לחיצה כפולה, מקש מוחזק, החלפת לשונית. אף פעם לא לאבד נתונים.</div></li>
+    <li><div><b>פורמט התשובה</b>קובץ מלא, הערות לכל חלק, ורשימת הנחות בראש הקובץ — כדי שתדעו מה ה-AI החליט במקומכם.</div></li>
+   </ol>
+   <div class="must"><b>חמשת הדברים החשובים ביותר, אם אין זמן לכל השאר</b><ol>
+    <li>שאלת מחקר ומשתנה תלוי במשפט אחד.</li>
+    <li>"כל מספר הוא פרמטר" — כך מכווננים בלי לכתוב קוד מחדש.</li>
+    <li>"זמנים לפי performance.now, תחילת גירוי בפריים הראשון".</li>
+    <li>מבנה הנתונים ושמות העמודות עם יחידות — לפני שכותבים שורת קוד.</li>
+    <li>"כפתור Autopilot" — בודק את כל צינור הנתונים בחצי דקה.</li></ol></div>
+  </div>
+  <div class="pbox"><header><span>Master prompt — template</span><button class="btn" data-copy="master">Copy</button></header><pre data-p="master"></pre></div>
+ </div>
+ <p class="mute" style="margin-top:14px">הפרומפטים כתובים באנגלית כי כך מתקבל קוד מדויק יותר ושמות עמודות עקביים. אפשר לכתוב את שאלת המחקר והמשימה בעברית בתוך התבנית — זה עובד.</p>
+</div></section>
+
+<style>
+.ladder{display:grid;gap:16px}
+.st{display:grid;grid-template-columns:86px minmax(0,1fr) minmax(0,1.1fr);gap:22px;align-items:start;padding:20px 0;border-top:1px solid var(--line)}
+.st .lv{width:72px;height:72px;border-radius:50%;border:6px solid var(--c);display:grid;place-items:center;font:800 22px Figtree}
+.st h3{font-size:24px}.st ul{margin:8px 0;padding-inline-start:20px}.st .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.tag{display:inline-block;font-size:13px;font-weight:700;padding:2px 10px;border-radius:12px;background:var(--panel);margin:2px 0 0 4px}
+.st details summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
+@media(max-width:900px){.st{grid-template-columns:72px minmax(0,1fr)}.st>.pcol{grid-column:1/-1}}
+</style>
+<section class="band" id="ladder" style="background:var(--panel)"><div class="wrap">
+ <h2>סולם הנאמנות: שבע תחנות</h2>
+ <p class="lede">"נאמנות" (Fidelity) = כמה הסביבה דומה למציאות. כל תחנה מוסיפה דבר אחד חדש על קודמתה — ומראה מה צריך להוסיף לפרומפט כדי לקבל אותו.</p>
+ <div class="ladder" id="ladderList"></div>
+</div></section>
+
+<style>
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 18px}
+.tabs button{min-height:44px;padding:6px 16px;border-radius:22px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);font:700 15px Figtree,Heebo,sans-serif;cursor:pointer}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--bg)}
+.lyr{display:grid;grid-template-columns:minmax(0,0.9fr) minmax(0,1.1fr);gap:28px;align-items:start}
+@media(max-width:900px){.lyr{grid-template-columns:minmax(0,1fr)}}
+.lyr h3{font-size:26px;border-inline-start:8px solid var(--c);padding-inline-start:12px}
+.lyr ul{padding-inline-start:20px}
+</style>
+<section class="band" id="layers"><div class="wrap">
+ <h2>פרומפטים לפי שכבה</h2>
+ <p class="lede">כשהניסוי הבסיסי עובד, מוסיפים שכבה אחת בכל פעם. כל פרומפט כאן מתחיל ב"אל תשנה את המשימה" — זה מה ששומר על נתונים שאפשר להשוות.</p>
+ <div class="tabs" role="tablist" id="tabs"></div>
+ <div id="tabBody"></div>
+</div></section>
+
+<style>
+.tune{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+@media(max-width:1000px){.tune{grid-template-columns:minmax(0,1fr)}}
+.tips{columns:2 320px;column-gap:32px;margin:0 0 22px;padding-inline-start:20px}.tips li{break-inside:avoid;margin-bottom:8px}
+</style>
+<section class="band" id="tuning" style="background:var(--panel)"><div class="wrap">
+ <h2>כיוונון, תיקון ואימות</h2>
+ <p class="lede">רוב הזמן לא כותבים פרומפט חדש — מכווננים. הכללים שמונעים מה-AI "לשפר" דברים שלא ביקשתם:</p>
+ <ul class="tips">
+  <li><b>שינוי אחד בכל פעם.</b> "שנה רק X, השאר הכול כמו שהוא" — ובקשו רשימה של הפונקציות שישתנו לפני העריכה.</li>
+  <li><b>כל כיוונון הוא פרמטר.</b> אם אתם מבקשים "תאט את הגירוי", בקשו במקום זה "חשוף את משך הגירוי כהגדרה" — ואז כווננו לבד בטופס.</li>
+  <li><b>פריסט לכל גרסה שעבדה.</b> "Add a preset called Pilot-2 with the current values" — כך חוזרים אחורה בלחיצה.</li>
+  <li><b>מספר גרסה למשימה.</b> כל שינוי שמשפיע על הנתונים מעלה את task_version, והוא נשמר בכל קובץ.</li>
+  <li><b>באג = שלושה דברים.</b> מה עשיתי, מה ציפיתי, מה קרה — ואת הודעת השגיאה מהקונסול (F12).</li>
+  <li><b>אימות לפני איסוף.</b> הריצו את פרומפט האימות והטייס האוטומטי פעמיים; אותו seed חייב לתת אותו סדר ניסיונות.</li>
+ </ul>
+ <div class="tune">
+  <div class="pbox"><header><span>Tweak — change one thing</span><button class="btn" data-copy="tweak">Copy</button></header><pre data-p="tweak" style="max-height:300px"></pre></div>
+  <div class="pbox"><header><span>Bug fix</span><button class="btn" data-copy="bugfix">Copy</button></header><pre data-p="bugfix" style="max-height:300px"></pre></div>
+  <div class="pbox"><header><span>Validate before data collection</span><button class="btn" data-copy="validate">Copy</button></header><pre data-p="validate" style="max-height:300px"></pre></div>
+ </div>
+</div></section>
+
+<style>
+table.m{border-collapse:collapse;width:100%;font-size:15px}
+.m th,.m td{padding:10px 10px;border-bottom:1px solid var(--line);text-align:start;vertical-align:top}
+.m th{font-size:13px;color:var(--mute)}
+.m td:nth-child(3){direction:ltr;text-align:left;font:13.5px/1.6 ui-monospace,Menlo,monospace;white-space:pre-line}
+.m td:first-child{font-weight:800;white-space:nowrap}
+.grp td{background:var(--panel);font-weight:800;font-size:14px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;white-space:normal;color:var(--mute);font:600 12px Heebo,sans-serif}.stack td:empty{display:none}.m td:first-child{white-space:normal}}
+</style>
+<section class="band" id="measures"><div class="wrap">
+ <h2>מדדים ונוסחאות — עם מספרים אמיתיים</h2>
+ <p class="lede">כל מדד: מה הוא אומר במילים פשוטות, הנוסחה באותם סמלים שבקוד, ומיד אחריה הצבה של מספרים. אלה החישובים שמסכי התחקור בדמואים מציגים.</p>
+ <table class="m stack"><thead><tr><th>מדד</th><th>מה הוא אומר</th><th>נוסחה והצבה</th></tr></thead><tbody id="mt"></tbody></table>
+</div></section>
+
+<style>
+.repo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+@media(max-width:900px){.repo{grid-template-columns:minmax(0,1fr)}}
+.tree{background:var(--panel);border-radius:12px;padding:16px;direction:ltr;text-align:left;font:14px/1.7 ui-monospace,Menlo,monospace;white-space:pre;overflow-x:auto}
+.steps{padding-inline-start:22px}.steps li{margin-bottom:8px}
+</style>
+<section class="band" id="repo" style="background:var(--panel)"><div class="wrap">
+ <h2>מבנה הריפו והעלאה לאוויר</h2>
+ <div class="repo">
+  <div>
+   <p>אתר סטטי, בלי שלב בנייה. ערכת כלים אחת משותפת (ExpKit) מטפלת בהגדרות, ברישום, במדידה, בייצוא ובתחקור — כך שכל דמו מכיל רק את המשימה שלו. כל הפרומפטים יושבים בקובץ אחד, ומשם הם מוצגים גם באתר וגם בכל דמו.</p>
+   <div class="tree">experiment-prompt-lab/
+├─ index.html          ← this page
+├─ core/
+│  ├─ expkit.js        ← shell, settings, logging,
+│  │                     mouse, heatmap, export, debrief
+│  ├─ expkit.css
+│  └─ prompts.js       ← every prompt (single source)
+├─ demos/
+│  ├─ 01-pvt.html
+│  ├─ 02-nback.html
+│  ├─ 03-stroop-mouse.html
+│  ├─ 04-dual-task.html
+│  ├─ 05-mental-rotation.html
+│  ├─ 06-scene-search.html
+│  └─ 07-osm-world.html
+├─ prompts/*.md        ← generated from prompts.js
+├─ scripts/export-prompts.mjs
+└─ README.md</div>
+  </div>
+  <div>
+   <h3>להריץ ולהעלות</h3>
+   <ol class="steps">
+    <li><b>מקומית:</b> בתיקייה, <code>npx serve .</code> ופתחו את הכתובת שמופיעה. (פתיחה כפולה על הקובץ לא תמיד מספיקה, כי הדמואים טוענים קבצים משותפים.)</li>
+    <li><b>GitHub:</b> צרו ריפו חדש והעלו את התיקייה כמו שהיא.</li>
+    <li><b>Vercel:</b> Import Project → בחרו את הריפו → Framework: Other → Deploy. אין פקודת בנייה.</li>
+    <li><b>מה עובד רק בגרסה המועלית:</b> הורדת קבצים ישירה, ומשיכת מפה חיה מ-Overpass. בתצוגה המקדימה כאן יש Copy ותיבת "Raw data", ועיר סינתטית מובנית.</li>
+    <li><b>דמו חדש:</b> העתיקו דמו קרוב, החליפו את run() ו-debrief(), והוסיפו את הפרומפט שלו ל-prompts.js.</li>
+   </ol>
+   <div class="pbox"><header><span>Repo organisation prompt</span><button class="btn" data-copy="repo">Copy</button></header><pre data-p="repo" style="max-height:260px"></pre></div>
+  </div>
+ </div>
+</div></section>
+
+<style>
+.gl{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:0 28px}
+.gl div{padding:10px 0;border-bottom:1px solid var(--line)}.gl b{display:block}
+footer{padding:28px max(5vw,16px);font-size:14px;color:var(--mute);border-top:1px solid var(--line)}
+</style>
+<section class="band" id="glossary"><div class="wrap">
+ <h2>מילון מונחים</h2>
+ <div class="gl" id="gl"></div>
+</div></section>
+<footer><div class="wrap">נתוני מפה אמיתיים © OpenStreetMap contributors (רישיון ODbL). העיר המובנית בדמו 7 סינתטית. גרסאות: Three.js r160, ExpKit 1.0. דוגמאות המספרים בטבלת המדדים מחושבות, לא נתוני משתתפים.</div></footer>
+
+<script src="core/prompts.js"></script>
+<script>
+{
+const P = window.LAB_PROMPTS || {};
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const STATIONS = [
+  { lv: 'L1', c: 'var(--red)', key: 'pvt', file: '01-pvt.html', name: 'PVT — ערנות', en: 'PVT',
+    what: 'הניסוי הפשוט ביותר: מחכים, ואז מגיבים. משימת ערנות פסיכומוטורית (Psychomotor Vigilance Task).',
+    adds: ['ציר זמן של ניסיון + זמן המתנה אקראי', 'זמן תגובה מדויק (פריים ראשון → לחיצה)', 'Lapses והתחלות מוקדמות'], tags: ['מקלדת', 'RT', 'Autopilot'] },
+  { lv: 'L1', c: 'var(--red)', key: 'nback', file: '02-nback.html', name: 'N-Back — זיכרון עבודה', en: 'N-Back',
+    what: 'מחולל רצף עם מטרות ופיתיונות, וניקוד בתורת גילוי האותות. המשימה המשנית הנפוצה ביותר במחקרי עומס.',
+    adds: ['מחולל רצפים בשיעורים מוגדרים', 'שני מצבי תגובה כהגדרה', 'd′ ו-c עם חישוב מוצג'], tags: ['תורת גילוי אותות', 'פריסטים'] },
+  { lv: 'L1', c: 'var(--red)', key: 'stroop', file: '03-stroop-mouse.html', name: 'סטרופ עם מעקב עכבר', en: 'Stroop',
+    what: 'אותה משימה קלאסית, אבל תנועת היד היא הנתון: כל דגימת סמן נשמרת ומנורמלת.',
+    adds: ['דגימת עכבר מלאה (getCoalescedEvents)', 'קינמטיקה: סטייה מרבית, שטח מתחת לעקומה, היפוכי כיוון', 'מפת חום של זמן שהייה'], tags: ['קינמטיקה', 'Heatmap', 'זרם נתונים'] },
+  { lv: 'L2', c: 'var(--amber)', key: 'dual', file: '04-dual-task.html', name: 'משימה כפולה', en: 'Dual task',
+    what: 'משימה ראשית (מעקב רציף) + משימה משנית (DRT) + דירוג עומס: המבנה הבסיסי של כל מחקר עומס.',
+    adds: ['לולאת אנימציה רציפה ודגימה בקצב קבוע', 'בלוקים בתנאים שונים + שאלון קצר', 'עלות משימה כפולה'], tags: ['בלוקים', 'שאלון', 'Canvas'] },
+  { lv: 'L3', c: 'var(--green)', key: 'rotation', file: '05-mental-rotation.html', name: 'סיבוב מנטלי בתלת-ממד', en: 'Mental rotation',
+    what: 'הצעד הראשון ל-Three.js: שני עצמים, מצלמה אחת, בלי עולם. נאמנות חזותית הופכת להגדרה.',
+    adds: ['יצירת גירוי פרוצדורלית עם בדיקת תקינות', 'סגנון רינדור / מצלמה כהגדרות', 'מדידת קצב פריימים, שיפוע רגרסיה'], tags: ['Three.js', 'רגרסיה', 'FPS'] },
+  { lv: 'L4', c: 'var(--blue)', key: 'scene', file: '06-scene-search.html', name: 'סצנת חיפוש — 4 רמות נאמנות', en: '3D search',
+    what: 'עולם קטן עם משימה בתוכו. אותה משימה בארבע רמות פירוט — נמדדות זו מול זו.',
+    adds: ['ניווט מצלמה ובחירת עצמים בקרן (raycast)', 'רמות נאמנות מוגדרות כנתונים', 'מסלול מצלמה + מפת חום של כיוון מבט'], tags: ['Raycast', 'InstancedMesh', 'מפה עליונה'] },
+  { lv: 'L5', c: 'var(--blue)', key: 'osm', file: '07-osm-world.html', name: 'עולם OSM עם שכבות', en: 'OSM world',
+    what: 'עיר מנתוני מפה, ישויות נעות, חיישן, ופאנל שכבות. הממשק עצמו הופך למשהו שמודדים.',
+    adds: ['טעינת OSM: סינתטי / קובץ / חי', 'רישום שכבות ופאנל עם שקיפות', 'ציר זמן של שכבות + השוואה עם/בלי שכבת עזר'], tags: ['OpenStreetMap', 'שכבות', 'ניטור'] }
+];
+/* ---------- metro map ---------- */
+{
+  const pts = [[960, 250], [700, 250], [600, 150], [380, 150], [300, 70], [40, 70]];
+  const pos = [[930, 250], [845, 250], [755, 250], [530, 150], [430, 150], [220, 70], [100, 70]];
+  const d = 'M' + pts.map(p => p.join(',')).join(' L');
+  let s = '';
+  [['#0a5cff', 44], ['#00a05a', 33], ['#ffb400', 22], ['#e6261f', 11]].forEach(([c, w]) => s += `<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round"/>`);
+  s += `<g font-size="15" font-weight="800"><text x="960" y="306" text-anchor="end">L1 · ניסויים קלאסיים</text><text x="490" y="108" text-anchor="middle">L2–L3 · משימה כפולה ותלת-ממד ראשון</text><text x="160" y="24" text-anchor="middle">L4–L5 · עולמות תלת-ממדיים</text></g>`;
+  STATIONS.forEach((st, i) => {
+    const [x, y] = pos[i], below = y === 250;
+    s += `<a href="demos/${st.file}" aria-label="${esc(st.name)}"><rect x="${x - 13}" y="${y - 30}" width="26" height="60" rx="13" fill="#fff" stroke="#0d0f12" stroke-width="4"/>
+      <text class="cap" x="${x}" y="${below ? y - 44 : y + 56}" text-anchor="middle" font-size="16" font-weight="800">${esc(st.en)}</text>
+      <text x="${x}" y="${below ? y - 62 : y + 74}" text-anchor="middle" font-size="13" opacity=".7">${st.lv}</text></a>`;
+  });
+  document.getElementById('metro').innerHTML = s;
+}
+/* ---------- prompt boxes ---------- */
+const box = (key, title, h) => `<div class="pbox"><header><span>${esc(title)}</span><button class="btn" data-copy="${key}">Copy</button></header><pre data-p="${key}"${h ? ` style="max-height:${h}px"` : ''}></pre></div>`;
+document.getElementById('ladderList').innerHTML = STATIONS.map((st, i) => `<article class="st" id="st-${st.key}" style="--c:${st.c}"><div class="lv">${st.lv}</div>
+  <div><h3>${i + 1}. ${esc(st.name)}</h3><p style="margin:4px 0">${esc(st.what)}</p><b>מה חדש בתחנה הזאת:</b><ul>${st.adds.map(a => `<li>${esc(a)}</li>`).join('')}</ul>
+  <div>${st.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div><div class="row"><a class="btn" href="demos/${st.file}">פתחו את הדמו ←</a></div></div>
+  <div class="pcol"><details><summary>הפרומפט שבנה את התחנה</summary>${box(st.key, st.en + ' prompt', 380)}</details></div></article>`).join('');
+
+const LAYERS = [
+  { key: 'kit', c: 'var(--ink)', name: 'ערכת כלים משותפת', when: 'כשיש לכם יותר מניסוי אחד. במקום שכל קובץ ימציא מחדש הגדרות, רישום וייצוא — קובץ אחד שכולם משתמשים בו. כך כל הנתונים במבנה זהה.',
+    get: ['מסך הגדרות, במה מלאה, Esc ותחקור — אוטומטית', 'אובייקט Session אחיד לכל הניסויים', 'פונקציות מדידה וגרפים לשימוש חוזר'] },
+  { key: 'config', c: 'var(--amber)', name: 'הגדרות ופריסטים', when: 'הצעד הראשון אחרי שהמשימה עובדת. כל מספר שאולי תרצו לשנות עובר לרשימת פרמטרים אחת, ומשם נבנה טופס.',
+    get: ['טופס הגדרות עם יחידות והסברים', 'פריסטים בלחיצה, JSON להעתקה ושיתוף', 'עקיפה מהכתובת: ?n=3&trials=40'] },
+  { key: 'measure', c: 'var(--red)', name: 'מדידת התנהגות', when: 'כדי שכל פעולה תירשם עם חותמת זמן מדויקת — כולל דברים שמסבירים חריגות (החלפת לשונית, שינוי גודל חלון, פריימים שנפלו).',
+    get: ['יומן אירועים מלא', 'זמני תגובה מחותמות הזמן של הדפדפן', 'מדדי איכות לכל ניסיון'] },
+  { key: 'mouse', c: 'var(--red)', name: 'קינמטיקת עכבר', when: 'כשהשאלה היא "איך" ולא רק "כמה מהר": היסוס, משיכה לתשובה השגויה, שינוי החלטה באמצע התנועה.',
+    get: ['כל דגימות הסמן, כולל אלה שבין פריימים', 'נרמול למרחב סטנדרטי והיפוך לצד אחד', 'סטייה מרבית, שטח, היפוכים, מהירות שיא, עצירות'] },
+  { key: 'heatmap', c: 'var(--red)', name: 'מפת חום', when: 'כדי לראות איפה הסמן (או כיוון המבט בתלת-ממד) שהה. משקל לפי זמן שהייה, לא לפי מספר דגימות.',
+    get: ['רשת, מברשת רכה ופלטת צבע', 'שכבת רקע של הממשק מתחת לחום', 'ייצוא PNG ו-CSV של הרשת'] },
+  { key: 'export', c: 'var(--green)', name: 'נתונים וייצוא', when: 'לפני איסוף נתונים אמיתי. מגדירים את מבנה הקבצים ושמות העמודות פעם אחת, ולא מגלים בעיות בשלב הניתוח.',
+    get: ['CSV לניסיונות, לאירועים ולכל זרם', 'JSON מלא עם הגדרות ומילון נתונים', 'שמירה אוטומטית ושחזור ריצה'] },
+  { key: 'debrief', c: 'var(--blue)', name: 'מסך תחקור', when: 'כדי לראות מיד אם הניסוי מודד את מה שצריך — עוד בפיילוט. וגם כמשוב למשתתף.',
+    get: ['אריחי סיכום וגרף לכל משתנה', 'חישוב מוצג עם המספרים של הריצה', 'דגלי איכות נתונים'] },
+  { key: 'layers', c: 'var(--blue)', name: 'ממשק שכבות', when: 'בסימולציות עם הרבה מידע על המסך. כל שכבה נרשמת במרשם אחד, וכל הדלקה או כיבוי נרשמים כאירוע — כך שאפשר לשאול "האם שכבת העזר שיפרה ביצועים?"',
+    get: ['פאנל עם תיבות סימון ושקיפות', 'תצוגות שמורות וקיצורי מקלדת', 'ציר זמן של שכבות בתחקור'] },
+  { key: 'fidelity', c: 'var(--green)', name: 'סולם נאמנות חזותית', when: 'כשרוצים לבדוק אם פירוט חזותי משנה ביצועים — או לחסוך זמן פיתוח בגרסה פשוטה. רמות מוגדרות כנתונים, לא כקוד מפוזר.',
+    get: ['ארבע רמות, מבלוקים ועד טקסטורות ועשב', 'מחזור בין רמות באותה ריצה', 'עלות כל רמה: קצב פריימים, קריאות ציור'] }
+];
+const tabs = document.getElementById('tabs'), body = document.getElementById('tabBody');
+tabs.innerHTML = LAYERS.map((l, i) => `<button role="tab" id="tab-${l.key}" aria-selected="${i === 0}" data-k="${l.key}">${esc(l.name)}</button>`).join('');
+const showTab = k => { const l = LAYERS.find(x => x.key === k) || LAYERS[0];
+  tabs.querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', b.dataset.k === l.key));
+  body.innerHTML = `<div class="lyr" style="--c:${l.c}"><div><h3>${esc(l.name)}</h3><p><b>מתי:</b> ${esc(l.when)}</p><b>מה מקבלים:</b><ul>${l.get.map(g => `<li>${esc(g)}</li>`).join('')}</ul></div>${box(l.key, l.name === 'ממשק שכבות' ? 'Layer interface prompt' : 'Prompt: ' + l.key, 460)}</div>`;
+  fill(body); };
+tabs.onclick = e => { const k = e.target.dataset.k; if (k) showTab(k); };
+
+const MEAS = [
+  ['זמן ותגובה'],
+  ['זמן תגובה (RT)', 'כמה זמן עבר מהרגע שהגירוי נראה על המסך ועד הלחיצה.', 'RT = t_press − t_onset\n= 1,742.3 − 1,420.0 = 322.3 ms'],
+  ['מהירות תגובה', 'ההופכי של זמן התגובה. ממוצע שלו פחות מושפע מתגובות איטיות בודדות.', 'speed = 1000 / RT\n= 1000 / 322.3 = 3.10 per s'],
+  ['Lapse (הסח דעת)', 'תגובה איטית מסף מוגדר — סימן לנפילת קשב.', 'lapse if RT ≥ lapse_ms\n612 ≥ 500 → lapse'],
+  ['גילוי אותות (N-Back)'],
+  ['שיעור פגיעות', 'מתוך הפעמים שהייתה התאמה — כמה פעמים לחצו. עם תיקון שמונע 0% או 100%.', 'HR = (hits + 0.5) / (targets + 1)\n= (17 + 0.5) / (20 + 1) = 0.833'],
+  ['שיעור אזעקות שווא', 'מתוך הפעמים שלא הייתה התאמה — כמה פעמים לחצו בכל זאת.', 'FAR = (FA + 0.5) / (non-targets + 1)\n= (3 + 0.5) / (30 + 1) = 0.113'],
+  ['d′ (רגישות)', 'כמה טוב מבחינים בין התאמה לאי-התאמה, בלי קשר לנטייה ללחוץ. 0 = ניחוש, 2 = טוב.', 'd′ = z(HR) − z(FAR)\nz(0.833) = 0.967 ; z(0.113) = −1.211\nd′ = 0.967 − (−1.211) = 2.18'],
+  ['c (קריטריון)', 'הנטייה ללחוץ. מעל 0 = זהירות, מתחת ל-0 = לוחצים בקלות.', 'c = −(z(HR) + z(FAR)) / 2\n= −(0.967 + (−1.211)) / 2 = 0.12'],
+  ['משימה כפולה'],
+  ['שגיאת מעקב (RMS)', 'השורש של ממוצע ריבועי המרחקים מהמרכז. מעניש סטיות גדולות יותר.', 'RMS = √( mean(e²) )\ne = 10, 20, 30 px\n(100 + 400 + 900) / 3 = 466.7\n√466.7 = 21.6 px'],
+  ['זמן על המטרה', 'אחוז הדגימות שבהן הטבעת הייתה בתוך המעגל.', 'TOT = samples_in / samples × 100\n= 540 / 900 × 100 = 60%'],
+  ['עלות משימה כפולה', 'בכמה אחוזים הביצוע נפגע כשמוסיפים משימה שנייה.', 'cost = (dual − single) / single × 100\n= (31.0 − 22.0) / 22.0 × 100 = 40.9%'],
+  ['קינמטיקת עכבר (מרחב מנורמל: התחלה 0,0 ; מטרה 1,−1.5)'],
+  ['נתיב ויעילות', 'כמה הסמן עבר בפועל, לעומת הקו הישר. 1 = ישר לגמרי.', 'efficiency = straight / path\n= 1.80 / 2.23 = 0.81'],
+  ['סטייה מרבית (MD)', 'המרחק הניצב הגדול ביותר מהקו הישר. חיובי = נמשך לכיוון התשובה האחרת.', 'MD = max |d_i| (sign kept)\npoint (−0.3, −0.5): d = +0.53'],
+  ['שטח מתחת לעקומה (AUC)', 'השטח בין המסלול לקו הישר — כמה הייתה "משיכה" לאורך כל התנועה, לא רק בנקודה אחת.', 'AUC = Σ (d_i + d_(i−1)) / 2 × Δproj_i\n= 0.55 (normalised units²)'],
+  ['היפוכי כיוון (x-flips)', 'כמה פעמים התנועה האופקית החליפה כיוון — סימן לשינוי החלטה.', 'count sign changes of Δx\nwhere |Σ Δx| ≥ 2% of distance → 1'],
+  ['זמן התחלת תנועה', 'מהופעת הגירוי ועד שהיד זזה באמת. זמן ארוך = חשבו לפני שזזו.', 'initiation = t_first_move − t_onset\n= 1,520 − 1,420 = 100 ms'],
+  ['משקל במפת חום', 'כל דגימה נספרת לפי כמה זמן הסמן נשאר בה, עד תקרה.', 'w_i = min(t_(i+1) − t_i , 300)\n= min(1,250 − 1,170 , 300) = 80 ms'],
+  ['תלת-ממד'],
+  ['שיפוע סיבוב מנטלי', 'כמה מילישניות מוסיף כל מעלה של סיבוב. ממנו מחשבים מהירות סיבוב "בראש".', 'b = Σ(x − x̄)(y − ȳ) / Σ(x − x̄)²\nx = 0, 80, 160 ; y = 1000, 1800, 2600 ms\nb = (−80·−800 + 0 + 80·800) / (6,400 + 0 + 6,400)\n= 128,000 / 12,800 = 10 ms/°\nspeed = 1000 / 10 = 100 °/s'],
+  ['קצב פריימים (fps)', 'כמה תמונות בשנייה הדפדפן מצייר. מתחת ל-30 — זמני התגובה כוללים עיכוב רינדור.', 'fps = frames / seconds\n= 1,740 / 30 = 58 fps']
+];
+document.getElementById('mt').innerHTML = MEAS.map(r => r.length === 1 ? `<tr class="grp"><td colspan="3">${esc(r[0])}</td></tr>` : `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('');
+
+document.querySelectorAll('.stack').forEach(t => { const hd = [...t.tHead.rows[0].cells].map(c => c.textContent); t.querySelectorAll('tbody tr:not(.grp)').forEach(r => [...r.cells].forEach((c, i) => c.dataset.l = hd[i] || '')); });
+const GL = [
+  ['RT — Reaction Time', 'זמן תגובה: מהופעת הגירוי ועד התגובה, במילישניות.'],
+  ['ISI / SOA', 'ISI = הרווח הריק בין גירויים. SOA = מתחילת גירוי אחד לתחילת הבא (משך הגירוי + ISI).'],
+  ['PVT', 'Psychomotor Vigilance Task — משימת ערנות: להגיב מהר לגירוי שמופיע בזמנים אקראיים.'],
+  ['DRT', 'Detection Response Task (תקן ISO 17488) — גירוי קטן כל כמה שניות; זמן התגובה אליו מודד קשב פנוי.'],
+  ['NASA-TLX', 'שאלון עומס בשישה סעיפים. בדמו משתמשים בסעיף אחד — עומס כולל 0–100.'],
+  ['d′ (די-פריים)', 'מדד רגישות מתורת גילוי האותות: יכולת להבחין בין "יש" ל"אין".'],
+  ['גירוי פיתיון (Lure)', 'פריט שדומה למטרה אבל אינו מטרה — בודק אם מגיבים לפי היכרות ולא לפי זיכרון.'],
+  ['AOI — Area of Interest', 'אזור במסך שמסמנים מראש (כפתור, תיבה) כדי לספור לחיצות ושהייה בו.'],
+  ['getCoalescedEvents', 'פונקציה בדפדפן שמחזירה את כל תנועות העכבר שקרו בין שני פריימים — ולא רק האחרונה.'],
+  ['requestAnimationFrame', 'בקשה מהדפדפן "קרא לי לפני הציור הבא". הדרך לדעת מתי גירוי באמת הופיע.'],
+  ['performance.now', 'שעון מדויק (שברי מילישנייה) שמתחיל עם טעינת הדף. לא מושפע משינוי שעת המחשב.'],
+  ['Seed (זרע אקראיות)', 'מספר שקובע את הסדר ה"אקראי". אותו seed + אותן הגדרות = אותו רצף בדיוק.'],
+  ['Preset (פריסט)', 'צירוף שמור של הגדרות עם שם, לחזרה בלחיצה.'],
+  ['Autopilot', 'משתתף מדומה שמריץ את כל הניסוי מהר, כדי לבדוק שהנתונים נרשמים ומיוצאים נכון.'],
+  ['Stream (זרם)', 'נתונים רציפים בקצב קבוע — דגימות עכבר, מצלמה, מעקב — בנפרד מטבלת הניסיונות.'],
+  ['CSV / JSON', 'CSV = טבלה שנפתחת באקסל. JSON = קובץ מבני ששומר הכול, כולל הגדרות ומילון.'],
+  ['מילון נתונים', 'טבלה שמסבירה כל עמודה: שם, יחידה, משמעות. חובה לפני איסוף.'],
+  ['Fidelity (נאמנות)', 'כמה הסביבה דומה למציאות — חזותית, התנהגותית ופיזיקלית.'],
+  ['Three.js', 'ספריית JavaScript לתלת-ממד בדפדפן.'],
+  ['Raycast', 'קרן דמיונית מהמצלמה דרך נקודה במסך, כדי לדעת על איזה עצם לחצו או לאן מסתכלים.'],
+  ['InstancedMesh', 'ציור אלפי עותקים של אותו עצם (למשל עשב) בפקודה אחת — חוסך הרבה כוח עיבוד.'],
+  ['Gaze proxy', 'קירוב למבט לפי כיוון המצלמה או הסמן. לא מעקב עיניים אמיתי — צריך לכתוב זאת בדוח.'],
+  ['OSM — OpenStreetMap', 'מפה פתוחה של העולם שבנויה מנקודות (nodes) וקווים/פוליגונים (ways) עם תגיות.'],
+  ['Overpass API', 'שירות ששולף נתוני OSM לפי אזור ותגיות. overpass-turbo.eu הוא הממשק הנוח לייצוא קובץ.'],
+  ['bbox', 'מלבן גבולות: דרום, מערב, צפון, מזרח (קווי רוחב ואורך).'],
+  ['Debrief (תחקור)', 'המסך שאחרי הריצה: תוצאות, גרפים, איכות נתונים וייצוא.']
+];
+document.getElementById('gl').innerHTML = GL.map(([t, d]) => `<div><b>${esc(t)}</b>${esc(d)}</div>`).join('');
+
+function fill(root) { root.querySelectorAll('pre[data-p]').forEach(p => p.textContent = P[p.dataset.p] || '(prompt missing)'); }
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-copy]'); if (!b) return;
+  try { await navigator.clipboard.writeText(P[b.dataset.copy] || ''); b.textContent = 'Copied'; }
+  catch (er) { const pre = b.closest('.pbox').querySelector('pre'); const r = document.createRange(); r.selectNodeContents(pre); const s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = 'Selected — press Ctrl+C'; }
+  setTimeout(() => b.textContent = 'Copy', 1800);
+});
+fill(document); showTab(LAYERS[0].key);
+const route = () => { const h = location.hash.slice(1); if (h.startsWith('tab-')) { showTab(h.slice(4)); document.getElementById('layers').scrollIntoView(); } };
+addEventListener('hashchange', route); route();
+}
+</script>
+</body></html>

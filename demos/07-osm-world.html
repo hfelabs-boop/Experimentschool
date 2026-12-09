@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OSM world with layers</title>
+<meta name="claude:search" content="Three.js city built from OpenStreetMap data with a layer panel: buildings, roads, parks, water, points of interest, labels, grid, moving entities, sensor coverage and a live interaction heatmap. Monitoring task: click vehicles that turn red. Logs detection times and every layer change.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;700;800&family=Heebo:wght@400;700;800&display=swap">
+<link rel="stylesheet" href="../core/expkit.css">
+<style>
+.lp{position:absolute;top:12px;right:12px;width:270px;max-height:calc(100% - 24px);overflow:auto;background:#fff;color:#111;border-radius:10px;padding:12px;font-size:14px;box-shadow:0 6px 24px #0004}
+.lp h4{margin:0 0 6px;font-size:15px}.lp .row{display:grid;grid-template-columns:24px 14px 1fr 70px;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid #eee}
+.lp .sw{width:14px;height:14px;border-radius:3px}.lp input[type=range]{width:70px}.lp button{font:700 13px Figtree;padding:6px 8px;border-radius:6px;border:1.5px solid #111;background:#fff;cursor:pointer}
+.hud{position:absolute;top:12px;left:12px;background:#fff;color:#111;padding:8px 12px;border-radius:8px;font-weight:700}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head><body>
+<script src="../core/expkit.js"></script>
+<script src="../core/prompts.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import { MapControls } from 'three/addons/controls/MapControls.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+const K = ExpKit;
+
+/* ================= 1. DATA: synthetic town in real OSM (Overpass JSON) format ================= */
+function synthTown(seed) {
+  const r = K.rng(seed), lat0 = 32.8, lon0 = 35.0, cs = Math.cos(lat0 * Math.PI / 180);
+  let id = 1; const els = [];
+  const node = (x, z, tags) => { const n = { type: 'node', id: id++, lat: +(lat0 - z / 110540).toFixed(7), lon: +(lon0 + x / (111320 * cs)).toFixed(7) }; if (tags) n.tags = tags; els.push(n); return n.id; };
+  const way = (pts, tags, closed) => { const ids = pts.map(p => node(p[0], p[1])); if (closed) ids.push(ids[0]); els.push({ type: 'way', id: id++, nodes: ids, tags }); };
+  const NX = ['Harbor Rd', 'Cedar St', 'Olive St', 'Mill St', 'Central Ave', 'Station St', 'Hill St', 'Pine St', 'Quarry Rd'], NZ = ['1st St', '2nd St', '3rd St', '4th St', 'Market St', '6th St', '7th St', '8th St', '9th St'];
+  const xs = [], zs = []; for (let v = -400; v <= 400; v += 100) { xs.push(v + (r() - 0.5) * 16); zs.push(v + (r() - 0.5) * 16); }
+  xs.forEach((x, i) => way([[x, -430], [x, 0], [x, 430]], { highway: i === 4 ? 'primary' : i % 2 ? 'residential' : 'secondary', name: NX[i] }));
+  zs.forEach((z, i) => way([[-430, z], [0, z], [430, z]], { highway: i === 4 ? 'primary' : i % 2 ? 'residential' : 'tertiary', name: NZ[i] }));
+  const park = [5, 2], pond = [1, 6];
+  for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) {
+    const x0 = xs[i] + 9, x1 = xs[i + 1] - 9, z0 = zs[j] + 9, z1 = zs[j + 1] - 9;
+    if (i === park[0] && j === park[1]) { way([[x0, z0], [x1, z0], [x1, z1], [x0, z1]], { leisure: 'park', name: 'Central Park' }, true); continue; }
+    if (i === pond[0] && j === pond[1]) { way([[x0, z0], [x1, z0], [x1, z1], [x0, z1]], { landuse: 'grass' }, true); way([[x0 + 15, z0 + 15], [x1 - 10, z0 + 20], [x1 - 18, z1 - 12], [x0 + 12, z1 - 20]], { natural: 'water', name: 'Mill Pond' }, true); continue; }
+    const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, dist = Math.hypot(cx, cz), downtown = dist < 180;
+    const n = downtown ? 2 : 3, lw = (x1 - x0) / n, ld = (z1 - z0) / n;
+    for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) {
+      if (r() < 0.12) continue;
+      const m = 2 + r() * 5, bx0 = x0 + a * lw + m, bz0 = z0 + b * ld + m, bx1 = x0 + (a + 1) * lw - m - r() * 6, bz1 = z0 + (b + 1) * ld - m - r() * 6;
+      const kind = downtown ? (r() < 0.7 ? 'commercial' : 'apartments') : dist > 420 ? 'industrial' : 'residential';
+      const levels = downtown ? 4 + Math.floor(r() * (14 - dist / 20)) : kind === 'industrial' ? 1 + Math.floor(r() * 2) : 1 + Math.floor(r() * 4);
+      way([[bx0, bz0], [bx1, bz0], [bx1, bz1], [bx0, bz1]], { building: kind, 'building:levels': String(Math.max(1, levels)) }, true);
+    }
+  }
+  [['school', 'Hill School'], ['hospital', 'City Hospital'], ['fuel', 'Fuel Stop'], ['cafe', 'Corner Cafe'], ['police', 'Police'], ['fire_station', 'Fire Station'], ['pharmacy', 'Pharmacy'], ['cafe', 'Dock Cafe']].forEach(([k, nm]) =>
+    node((r() - 0.5) * 760, (r() - 0.5) * 760, { amenity: k, name: nm }));
+  node(60, -40, { shop: 'supermarket', name: 'Market' });
+  return { elements: els, synthetic: true };
+}
+
+/* ================= 2. PARSE: OSM JSON → local metres (x east, z south) ================= */
+function parseOSM(data) {
+  const N = new Map(); for (const e of data.elements) if (e.type === 'node') N.set(e.id, e);
+  const ll = [...N.values()]; if (!ll.length) throw new Error('No nodes in this file');
+  const lat0 = K.mean(ll.map(n => n.lat)), lon0 = K.mean(ll.map(n => n.lon)), cs = Math.cos(lat0 * Math.PI / 180);
+  const P = n => [(n.lon - lon0) * cs * 111320, -(n.lat - lat0) * 110540];
+  const out = { buildings: [], roads: [], greens: [], waters: [], pois: [], lat0, lon0 };
+  for (const e of data.elements) {
+    const t = e.tags || {};
+    if (e.type === 'node' && (t.amenity || t.shop || t.tourism)) { const [x, z] = P(e); out.pois.push({ x, z, kind: t.amenity || t.shop || t.tourism, name: t.name || '' }); continue; }
+    if (e.type !== 'way') continue;
+    let pts = (e.nodes || []).map(i => N.get(i)).filter(Boolean).map(P); if (pts.length < 2) continue;
+    const closed = e.nodes[0] === e.nodes[e.nodes.length - 1]; if (closed) pts = pts.slice(0, -1);
+    if (t.building && closed && pts.length >= 3) out.buildings.push({ pts, kind: t.building, h: parseFloat(t.height) || (parseFloat(t['building:levels']) * 3.2) || (5 + (e.id % 7) * 2) });
+    else if (t.highway) out.roads.push({ pts, cls: t.highway, name: t.name || '' });
+    else if (closed && (t.leisure === 'park' || /grass|forest|park|meadow|recreation_ground|cemetery/.test(t.landuse || '') || t.natural === 'wood')) out.greens.push(pts);
+    else if (closed && (t.natural === 'water' || t.water || t.waterway === 'riverbank')) out.waters.push(pts);
+  }
+  const all = out.buildings.flatMap(b => b.pts).concat(out.roads.flatMap(r => r.pts));
+  const xs = all.map(p => p[0]), zs = all.map(p => p[1]);
+  out.bounds = { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
+  out.span = Math.max(out.bounds.x1 - out.bounds.x0, out.bounds.z1 - out.bounds.z0, 100);
+  return out;
+}
+async function fetchOverpass(bbox) {
+  const q = `[out:json][timeout:25];(way["building"](${bbox});way["highway"](${bbox});way["leisure"="park"](${bbox});way["landuse"](${bbox});way["natural"](${bbox});node["amenity"](${bbox});node["shop"](${bbox}););out body;>;out skel qt;`;
+  const res = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(q) });
+  if (!res.ok) throw new Error('Overpass answered ' + res.status); return res.json();
+}
+
+K.app({
+  id: 'osm_world', version: '1.0', level: 'L5', color: '#0a5cff', title: 'OSM world — a layered simulation',
+  blurb: 'A city from map data, with a layer panel. The interface itself becomes something you measure.',
+  prompt: (window.LAB_PROMPTS || {}).osm,
+  instructions: `<p>A small city is built from OpenStreetMap data. Vehicles drive on the roads. Now and then one turns <b style="color:#d01818">red</b> (suspect). <b>Click it</b> as soon as you see it.</p>
+  <p>Use the <b>layer panel</b> on the right to show or hide buildings, labels, the sensor coverage, a heatmap of where your cursor has been, and more. Every layer change is logged — afterwards you can see whether turning the sensor layer on made you faster.</p>
+  <p class="xk-mute">Map source: the built-in town is <b>synthetic</b> (made-up streets in real OSM format). To use a real place, export JSON from overpass-turbo.eu and choose "file", or deploy this page and choose "live". Real map data © OpenStreetMap contributors (ODbL).</p>
+  <p class="xk-mute">Drag = pan, right-drag = rotate/tilt, scroll = zoom.</p>`,
+  params: [
+    { group: 'Map data' },
+    { key: 'source', label: 'Source', type: 'select', options: ['synthetic town', 'file (choose at start)', 'live Overpass (deployed copy only)'], default: 'synthetic town' },
+    { key: 'bbox', label: 'Live area: south,west,north,east', type: 'text', default: '32.8150,34.9950,32.8210,35.0040', help: 'Keep it small (about 500 m) — big areas are slow.' },
+    { key: 'height_x', label: 'Building height exaggeration', type: 'number', default: 1, min: 0.2, max: 5, step: 0.1 },
+    { key: 'color_mode', label: 'Building colours', type: 'select', options: ['by height', 'by type', 'uniform'], default: 'by height' },
+    { group: 'Monitoring task' },
+    { key: 'duration_s', label: 'Session length', unit: 's', type: 'number', default: 120, min: 20, max: 1800 },
+    { key: 'entities', label: 'Vehicles', type: 'number', default: 25, min: 1, max: 300 },
+    { key: 'speed', label: 'Vehicle speed', unit: 'm/s', type: 'number', default: 12 },
+    { key: 'sus_min', label: 'Shortest gap between suspects', unit: 's', type: 'number', default: 5 },
+    { key: 'sus_max', label: 'Longest gap between suspects', unit: 's', type: 'number', default: 11 },
+    { key: 'sus_timeout', label: 'A suspect is missed after', unit: 's', type: 'number', default: 12 },
+    { group: 'Layers at start' },
+    { key: 'start_layers', label: 'Visible at start', type: 'text', default: 'buildings,roads,green,water,pois,entities', help: 'Any of: buildings, roads, green, water, pois, labels, grid, entities, sensor, heat' },
+    { key: 'sensor_range', label: 'Sensor range', unit: 'm', type: 'number', default: 220 }
+  ],
+  presets: {
+    'Default (synthetic town)': {},
+    'Minimal start (find your own layers)': { start_layers: 'roads,entities' },
+    'Busy city, fast': { entities: 80, speed: 20, sus_min: 3, sus_max: 6 }
+  },
+  measures: [
+    { name: 'trial = one suspect event', unit: '', desc: 'A row is written each time a vehicle turns red.' },
+    { name: 'outcome', unit: 'category', desc: 'hit (clicked in time) | miss (timed out)' },
+    { name: 'rt_ms', unit: 'ms', desc: 'From the first frame the vehicle was red to the click.' },
+    { name: 'sensor_visible / in_range', unit: '1/0', desc: 'Was the sensor layer on at onset; was the vehicle inside its range.' },
+    { name: 'layers_on', unit: 'list', desc: 'Visible layers at onset.' },
+    { name: 'cam_height_m', unit: 'm', desc: 'Camera height at onset (how zoomed out the person was).' },
+    { name: 'layer events', unit: 'events', desc: 'type=layer: layer, visible, opacity — every change in the panel.' },
+    { name: 'camera stream', unit: 'rows', desc: 't, camera x/y/z and orbit target, 5 per second.' },
+    { name: 'false_click events', unit: 'events', desc: 'type=false_click: a click on a vehicle that was not red.' }
+  ],
+
+  async run(ctx) {
+    const { S, cfg, rng, stage } = ctx, W = stage.clientWidth, H = stage.clientHeight;
+    /* ---------- load data ---------- */
+    let raw;
+    if (cfg.source.startsWith('file')) {
+      const box = ctx.add(`<div class="xk-center"><div class="xk-rating"><b>Choose an OSM JSON file</b><span>Export from overpass-turbo.eu → Export → raw OSM data (JSON).</span><input type="file" accept=".json,.osm.json,application/json"><button class="xk-btn">Use the synthetic town instead</button></div></div>`);
+      raw = await new Promise(res => { box.querySelector('input').onchange = e => { const f = e.target.files[0]; f.text().then(t => { try { res(JSON.parse(t)); } catch (er) { res(null); } }); }; box.querySelector('button').onclick = () => res(null); });
+      box.remove();
+    } else if (cfg.source.startsWith('live')) {
+      const msg = ctx.add(`<div class="xk-center" style="font-size:22px">Downloading map data…</div>`);
+      try { raw = await fetchOverpass(cfg.bbox); } catch (e) { msg.remove(); await ctx.message(`<h2>Live download failed</h2><p>${K.esc(e.message)}</p><p>Previews inside Claude block outside requests. On a deployed copy (e.g. Vercel) this works. Continuing with the synthetic town.</p>`); raw = null; }
+      msg.remove();
+    }
+    if (!raw) raw = synthTown(S.meta.seed);
+    const D = parseOSM(raw); ctx.D = D;
+    Object.assign(S.meta, { map_source: raw.synthetic ? 'synthetic' : cfg.source, buildings: D.buildings.length, roads: D.roads.length, pois: D.pois.length });
+
+    /* ---------- scene ---------- */
+    const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setSize(W, H); renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+    renderer.domElement.style.cssText = 'position:absolute;inset:0'; stage.appendChild(renderer.domElement);
+    const scene = new THREE.Scene(); scene.background = new THREE.Color(0xdfe6ea);
+    const span = D.span, cx = (D.bounds.x0 + D.bounds.x1) / 2, cz = (D.bounds.z0 + D.bounds.z1) / 2;
+    const cam = new THREE.PerspectiveCamera(50, W / H, 1, span * 8); cam.position.set(cx, span * 0.75, cz + span * 0.6);
+    const ctl = new MapControls(cam, renderer.domElement); ctl.target.set(cx, 0, cz); ctl.maxPolarAngle = 1.35; ctl.enableDamping = true;
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x99a0a8, 1.3)); const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(span * 0.3, span, span * 0.5); scene.add(sun);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(span * 1.6, span * 1.6), new THREE.MeshLambertMaterial({ color: 0xeeeae2 }));
+    ground.rotation.x = -Math.PI / 2; ground.position.set(cx, 0, cz); scene.add(ground);
+
+    const L = {}; const layer = (key, label, color, obj) => { obj.visible = false; scene.add(obj); L[key] = { key, label, color, obj, opacity: 1 }; return obj; };
+    const flat = (polys, y, color) => { const gs = polys.map(p => { const s = new THREE.Shape(p.map(([x, z]) => new THREE.Vector2(x, -z))); const g = new THREE.ShapeGeometry(s); g.rotateX(-Math.PI / 2); g.translate(0, y, 0); return g; }); return gs.length ? new THREE.Mesh(mergeGeometries(gs), new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide, transparent: true })) : new THREE.Group(); };
+
+    // buildings — one merged mesh, colour per building in a vertex-colour attribute
+    const hMax = Math.max(...D.buildings.map(b => b.h), 1), typeCol = { commercial: 0x6f8fd0, apartments: 0xd0a36f, residential: 0xd9cfc0, industrial: 0x9a9a9a };
+    const bGeo = D.buildings.map(b => {
+      const g = new THREE.ExtrudeGeometry(new THREE.Shape(b.pts.map(([x, z]) => new THREE.Vector2(x, -z))), { depth: b.h * cfg.height_x, bevelEnabled: false }); g.rotateX(-Math.PI / 2);
+      const c = new THREE.Color(cfg.color_mode === 'uniform' ? 0xcfc8bc : cfg.color_mode === 'by type' ? (typeCol[b.kind] || 0xcfc8bc) : 0xffffff);
+      if (cfg.color_mode === 'by height') c.setHSL(0.6 - 0.6 * Math.min(1, b.h / hMax), 0.45, 0.62);
+      const n = g.attributes.position.count, col = new Float32Array(n * 3); for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3)); return g.index ? g.toNonIndexed() : g;
+    });
+    layer('buildings', 'Buildings', '#9fb3d9', bGeo.length ? new THREE.Mesh(mergeGeometries(bGeo), new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true })) : new THREE.Group());
+    // roads — flat ribbons, width by road class
+    const RW = { motorway: 16, trunk: 14, primary: 12, secondary: 10, tertiary: 9, residential: 7, unclassified: 7, service: 4, footway: 2, path: 2, cycleway: 2, steps: 2, pedestrian: 5 };
+    const pos = []; for (const r of D.roads) { const w = (RW[r.cls] || 5) / 2; for (let i = 0; i < r.pts.length - 1; i++) { const [x0, z0] = r.pts[i], [x1, z1] = r.pts[i + 1], dx = x1 - x0, dz = z1 - z0, l = Math.hypot(dx, dz) || 1, nx = -dz / l * w, nz = dx / l * w; pos.push(x0 + nx, .2, z0 + nz, x1 + nx, .2, z1 + nz, x1 - nx, .2, z1 - nz, x0 + nx, .2, z0 + nz, x1 - nx, .2, z1 - nz, x0 - nx, .2, z0 - nz); } }
+    const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); rg.computeVertexNormals();
+    layer('roads', 'Roads', '#555b63', new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ color: 0x555b63, side: THREE.DoubleSide, transparent: true })));
+    layer('green', 'Parks & green', '#8fc27a', flat(D.greens, 0.1, 0x8fc27a));
+    layer('water', 'Water', '#6aaed6', flat(D.waters, 0.15, 0x6aaed6));
+    const poiCol = { hospital: 0xe6261f, police: 0x0a5cff, fire_station: 0xff6a00, school: 0xffb400, fuel: 0x333333 };
+    const pg = new THREE.Group(); for (const p of D.pois) { const m = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 30, 12), new THREE.MeshLambertMaterial({ color: poiCol[p.kind] || 0x00a05a, transparent: true })); m.position.set(p.x, 15, p.z); pg.add(m); }
+    layer('pois', 'Points of interest', '#00a05a', pg);
+    const sprite = (text, x, y, z, s = 1) => { const c = document.createElement('canvas'); c.width = 512; c.height = 96; const g = c.getContext('2d'); g.font = '700 48px Figtree, sans-serif'; g.fillStyle = '#ffffffd8'; g.fillRect(0, 10, Math.min(512, g.measureText(text).width + 32), 76); g.fillStyle = '#111'; g.fillText(text, 16, 64); const t = new THREE.CanvasTexture(c); const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true })); sp.position.set(x, y, z); sp.scale.set(span * 0.12 * s, span * 0.0225 * s, 1); return sp; };
+    const lg = new THREE.Group(); D.pois.filter(p => p.name).slice(0, 40).forEach(p => lg.add(sprite(p.name, p.x, 45, p.z)));
+    D.roads.filter(r => r.name).sort((a, b) => b.pts.length - a.pts.length).slice(0, 24).forEach(r => { const m = r.pts[Math.floor(r.pts.length / 2)]; lg.add(sprite(r.name, m[0], 8, m[1], 0.8)); });
+    layer('labels', 'Labels', '#111111', lg);
+    const grid = new THREE.GridHelper(Math.ceil(span * 1.6 / 100) * 100, Math.ceil(span * 1.6 / 100), 0x666666, 0x999999); grid.position.set(cx, 0.3, cz); layer('grid', 'Grid (100 m)', '#999999', grid);
+
+    // sensor on the tallest building
+    const tall = D.buildings.slice().sort((a, b) => b.h - a.h)[0], sx = tall ? K.mean(tall.pts.map(p => p[0])) : cx, sz = tall ? K.mean(tall.pts.map(p => p[1])) : cz, sh = tall ? tall.h * cfg.height_x : 20;
+    const sg = new THREE.Group(); const disk = new THREE.Mesh(new THREE.CircleGeometry(cfg.sensor_range, 64), new THREE.MeshBasicMaterial({ color: 0xffb400, transparent: true, opacity: 0.18, depthWrite: false })); disk.rotation.x = -Math.PI / 2; disk.position.set(sx, 0.5, sz);
+    const rim = new THREE.Mesh(new THREE.RingGeometry(cfg.sensor_range - 2, cfg.sensor_range, 96), new THREE.MeshBasicMaterial({ color: 0xffb400, side: THREE.DoubleSide, transparent: true })); rim.rotation.x = -Math.PI / 2; rim.position.set(sx, 0.6, sz);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 30), new THREE.MeshLambertMaterial({ color: 0xffb400, transparent: true })); mast.position.set(sx, sh + 15, sz); sg.add(disk, rim, mast);
+    layer('sensor', 'Sensor coverage', '#ffb400', sg);
+
+    // heat layer: where the cursor has been, on the ground
+    const HM = 512, heat = K.heatmap(HM, HM, 4), hb = { x0: cx - span * 0.8, z0: cz - span * 0.8, s: span * 1.6 }, toHM = (x, z) => [(x - hb.x0) / hb.s * HM, (z - hb.z0) / hb.s * HM];
+    const hc = document.createElement('canvas'); hc.width = hc.height = HM; const htex = new THREE.CanvasTexture(hc);
+    const hplane = new THREE.Mesh(new THREE.PlaneGeometry(hb.s, hb.s), new THREE.MeshBasicMaterial({ map: htex, transparent: true, depthWrite: false })); hplane.rotation.x = -Math.PI / 2; hplane.position.set(cx, 1, cz);
+    layer('heat', 'Cursor heatmap (live)', '#e6261f', hplane);
+
+    /* ---------- entities ---------- */
+    const roads = D.roads.filter(r => r.pts.length >= 2 && !/footway|path|steps|cycleway/.test(r.cls));
+    const EG = new THREE.Group(); layer('entities', 'Vehicles', '#0a5cff', EG);
+    const ST = { neutral: 0xf2f2f2, suspect: 0xd01818, cleared: 0x00a05a };
+    const ents = []; for (let i = 0; i < cfg.entities && roads.length; i++) {
+      const g = new THREE.Group(), mat = new THREE.MeshLambertMaterial({ color: ST.neutral });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(9, 4, 4.5), mat); body.position.y = 2.5;
+      const pin = new THREE.Mesh(new THREE.ConeGeometry(span * 0.008, span * 0.02, 10), mat); pin.rotation.x = Math.PI; pin.position.y = span * 0.03;
+      const ring = new THREE.Mesh(new THREE.RingGeometry(10, 13, 24), new THREE.MeshBasicMaterial({ color: 0xffb400, side: THREE.DoubleSide })); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.7; ring.visible = false;
+      g.add(body, pin, ring); g.traverse(o => o.userData.eid = i); EG.add(g);
+      ents.push({ i, g, mat, ring, road: K.pick(roads, rng), seg: 0, f: rng(), dir: 1, v: cfg.speed * (0.7 + rng() * 0.6), state: 'neutral', ev: null });
+    }
+    const step = (e, dt) => {
+      let d = e.v * dt;
+      while (d > 0) { const p = e.road.pts, a = p[e.seg], b = p[e.seg + 1], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, rem = e.dir > 0 ? (1 - e.f) * len : e.f * len;
+        if (d < rem) { e.f += e.dir * d / len; d = 0; } else { d -= rem; if (e.dir > 0) { if (e.seg < p.length - 2) { e.seg++; e.f = 0; } else { e.dir = -1; e.f = 1; } } else { if (e.seg > 0) { e.seg--; e.f = 1; } else { e.dir = 1; e.f = 0; } } } }
+      const p = e.road.pts, a = p[e.seg], b = p[e.seg + 1]; e.g.position.set(a[0] + (b[0] - a[0]) * e.f, 0, a[1] + (b[1] - a[1]) * e.f); e.g.rotation.y = Math.atan2(-(b[1] - a[1]) * e.dir, (b[0] - a[0]) * e.dir);
+    };
+
+    /* ---------- layer panel (the interface layer) ---------- */
+    const start = new Set(cfg.start_layers.split(',').map(s => s.trim()));
+    const panel = ctx.add(`<div class="lp"><h4>Layers</h4><div id="lrows"></div><div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap"><button data-a="all">All on</button><button data-a="min">Minimal</button><button data-a="copy">Copy state</button></div></div>`);
+    const setOpacity = (l, v) => { l.opacity = v; l.obj.traverse(o => { if (o.material) { o.material.transparent = true; o.material.opacity = (o === disk ? 0.18 : 1) * v; } }); };
+    const visible = () => Object.values(L).filter(l => l.obj.visible).map(l => l.key);
+    const setVis = (k, v, why = 'panel') => { L[k].obj.visible = v; S.log('layer', { layer: k, visible: v, opacity: L[k].opacity, why }); const cb = panel.querySelector(`[data-v="${k}"]`); if (cb) cb.checked = v; };
+    panel.querySelector('#lrows').innerHTML = Object.values(L).map(l => `<label class="row"><input type="checkbox" data-v="${l.key}"><span class="sw" style="background:${l.color}"></span><span>${l.label}</span><input type="range" min="0" max="1" step="0.05" value="1" data-o="${l.key}" aria-label="${l.label} opacity"></label>`).join('');
+    panel.addEventListener('input', e => { const k = e.target.dataset.v, o = e.target.dataset.o; if (k) setVis(k, e.target.checked); if (o) { setOpacity(L[o], +e.target.value); S.log('layer', { layer: o, visible: L[o].obj.visible, opacity: +e.target.value, why: 'opacity' }); } });
+    panel.addEventListener('click', e => { const a = e.target.dataset.a; if (!a) return; if (a === 'all') Object.keys(L).forEach(k => setVis(k, true, 'all_on')); if (a === 'min') Object.keys(L).forEach(k => setVis(k, ['roads', 'entities'].includes(k), 'minimal')); if (a === 'copy') K.copy(JSON.stringify(Object.fromEntries(Object.values(L).map(l => [l.key, { visible: l.obj.visible, opacity: l.opacity }])), null, 1)); });
+    panel.addEventListener('pointerdown', e => e.stopPropagation());
+    Object.keys(L).forEach(k => setVis(k, start.has(k), 'start'));
+    const hud = ctx.add(`<div class="hud"></div>`);
+
+    /* ---------- interaction: clicks on vehicles, cursor heat, camera stream ---------- */
+    const ray = new THREE.Raycaster(), mv = new THREE.Vector2(), gplane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3();
+    let down = null, cursor = null, hits = 0, misses = 0, falses = 0;
+    const toNDC = e => { const r = renderer.domElement.getBoundingClientRect(); mv.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); };
+    renderer.domElement.addEventListener('pointermove', e => { toNDC(e); ray.setFromCamera(mv, cam); cursor = ray.ray.intersectPlane(gplane, hit) ? [hit.x, hit.z] : null; });
+    renderer.domElement.addEventListener('pointerdown', e => down = { x: e.clientX, y: e.clientY });
+    renderer.domElement.addEventListener('pointerup', e => {
+      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return; down = null;
+      toNDC(e); ray.setFromCamera(mv, cam); const h = L.entities.obj.visible ? ray.intersectObjects(EG.children, true)[0] : null;
+      if (!h) { S.log('click_empty', {}, e.timeStamp); return; }
+      const en = ents[h.object.userData.eid];
+      if (en.state === 'suspect') { const ev = en.ev; ev.rt_ms = K.round(e.timeStamp - ev.on, 1); ev.outcome = 'hit'; S.trial(ev.row(ev)); hits++; en.state = 'cleared'; en.mat.color.setHex(ST.cleared); en.until = performance.now() + 2000; }
+      else { falses++; S.log('false_click', { entity: en.i, state: en.state }, e.timeStamp); }
+    });
+    let running = true; ctx.cleanup = () => { running = false; ctl.dispose(); renderer.dispose(); };
+    const t0 = performance.now(), tEnd = t0 + cfg.duration_s * 1000;
+    let prev = t0, nextSus = t0 + (cfg.sus_min + rng() * (cfg.sus_max - cfg.sus_min)) * 1000, lastCam = 0, lastHeat = 0, pendingOn = [];
+    ctx.dets = [];
+    await new Promise(done => {
+      const loop = now => {
+        if (!running || ctx.aborted || now >= tEnd) return done();
+        const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
+        for (const e of ents) {
+          step(e, dt);
+          e.ring.visible = L.sensor.obj.visible && Math.hypot(e.g.position.x - sx, e.g.position.z - sz) <= cfg.sensor_range;
+          if (e.state === 'cleared' && now > e.until) { e.state = 'neutral'; e.mat.color.setHex(ST.neutral); }
+          if (e.state === 'suspect' && now - e.ev.on > cfg.sus_timeout * 1000) { e.ev.outcome = 'miss'; e.ev.rt_ms = null; S.trial(e.ev.row(e.ev)); misses++; e.state = 'neutral'; e.mat.color.setHex(ST.neutral); }
+        }
+        for (const ev of pendingOn) { ev.on = now; S.log('suspect_on', { entity: ev.entity }, now); } pendingOn = [];   // onset = first frame drawn red
+        if (now >= nextSus) {
+          const free = ents.filter(e => e.state === 'neutral');
+          if (free.length) { const e = K.pick(free, rng); e.state = 'suspect'; e.mat.color.setHex(ST.suspect);
+            const inR = Math.hypot(e.g.position.x - sx, e.g.position.z - sz) <= cfg.sensor_range;
+            e.ev = { entity: e.i, on: null, sensor_visible: L.sensor.obj.visible ? 1 : 0, in_range: inR ? 1 : 0, layers_on: visible().join('|'), cam_height_m: K.round(cam.position.y, 0),
+              row: ev => ({ entity: ev.entity, outcome: ev.outcome, rt_ms: ev.rt_ms, onset_t: S.t(ev.on), sensor_visible: ev.sensor_visible, in_range: ev.in_range, layers_on: ev.layers_on, cam_height_m: ev.cam_height_m, x: K.round(e.g.position.x, 1), z: K.round(e.g.position.z, 1) }) };
+            pendingOn.push(e.ev); ctx.dets.push(e.ev); }
+          nextSus = now + (cfg.sus_min + rng() * (cfg.sus_max - cfg.sus_min)) * 1000;
+        }
+        if (cursor) heat.add(...toHM(cursor[0], cursor[1]), dt * 1000);
+        if (now - lastHeat > 1000 && L.heat.obj.visible) { lastHeat = now; heat.render(hc, { radius: 18 }); htex.needsUpdate = true; }
+        if (now - lastCam > 200) { lastCam = now; S.stream('camera', { t: S.t(now), cam_x: K.round(cam.position.x, 1), cam_y: K.round(cam.position.y, 1), cam_z: K.round(cam.position.z, 1), tgt_x: K.round(ctl.target.x, 1), tgt_z: K.round(ctl.target.z, 1) }); }
+        hud.textContent = `Hits ${hits} · Missed ${misses} · Wrong clicks ${falses} · ${Math.ceil((tEnd - now) / 1000)} s`;
+        ctl.update(); renderer.render(scene, cam); requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    });
+    for (const e of ents) if (e.state === 'suspect' && e.ev.on) { e.ev.outcome = 'open_at_end'; S.trial(e.ev.row(e.ev)); }
+    ctx.heat = heat; ctx.hb = hb; ctx.sensor = { sx, sz };
+    ctx.layerKeys = Object.values(L).map(l => [l.key, l.label, l.color]);
+  },
+
+  debrief(ctx, el) {
+    const S = ctx.S, T = S.trials, hitsR = T.filter(t => t.outcome === 'hit');
+    const m = v => K.mean(hitsR.filter(t => t.sensor_visible === v).map(t => t.rt_ms));
+    const lev = S.events.filter(e => e.type === 'layer');
+    el.innerHTML = `<h2>Results</h2><div class="xk-tiles" id="ti"></div>
+      <h3>Which layers were on, and when</h3><div class="xk-fig" id="tl"></div><p class="xk-cap">Each row is a layer; coloured spans = visible. Dots below = suspect events (green = hit, red = miss).</p>
+      <div class="xk-grid"><div><h3>Detection time: sensor layer on vs off</h3><div id="b1"></div><p class="xk-cap">A built-in natural experiment: did the decision-aid layer help? With few events, treat this as a hint, not a result.</p></div>
+      <div><h3>Map: cursor heat and events</h3><div class="xk-fig"><canvas id="map"></canvas></div></div></div>`;
+    K.tiles(el.querySelector('#ti'), [
+      { label: 'suspects caught', value: `${hitsR.length}/${T.length}` }, { label: 'mean detection time (s)', value: K.fmt(K.mean(hitsR.map(t => t.rt_ms)) / 1000, 2) },
+      { label: 'wrong clicks', value: S.events.filter(e => e.type === 'false_click').length }, { label: 'layer changes', value: lev.filter(e => e.why !== 'start').length },
+      { label: 'map source', value: S.meta.map_source || '—' }]);
+    K.bars(el.querySelector('#b1'), [{ label: 'sensor layer on', value: m(1), color: '#ffb400' }, { label: 'sensor layer off', value: m(0), color: '#7f7f7f' }].filter(b => isFinite(b.value)), { unit: ' ms' });
+    // layer timeline
+    const end = S.meta.duration_s * 1000 || 1, keys = ctx.layerKeys || [], rowH = 22, Wd = 640, lab = 150, Hh = keys.length * rowH + 40, X = t => lab + t / end * (Wd - lab - 10);
+    let s = `<svg viewBox="0 0 ${Wd} ${Hh}" font-size="12" fill="currentColor">`;
+    keys.forEach(([k, label, col], i) => { const y = i * rowH + 4; s += `<text x="0" y="${y + 14}">${K.esc(label)}</text><rect x="${lab}" y="${y + 3}" width="${Wd - lab - 10}" height="${rowH - 8}" fill="currentColor" opacity=".06"/>`;
+      let on = null; for (const e of lev.filter(e => e.layer === k)) { if (e.visible && on == null) on = e.t; if (!e.visible && on != null) { s += `<rect x="${X(on)}" y="${y + 3}" width="${Math.max(1, X(e.t) - X(on))}" height="${rowH - 8}" fill="${col}"/>`; on = null; } }
+      if (on != null) s += `<rect x="${X(on)}" y="${y + 3}" width="${Math.max(1, X(end) - X(on))}" height="${rowH - 8}" fill="${col}"/>`; });
+    for (const t of T) s += `<circle cx="${X(t.onset_t)}" cy="${keys.length * rowH + 16}" r="5" fill="${t.outcome === 'hit' ? '#00a05a' : '#e6261f'}"/>`;
+    el.querySelector('#tl').innerHTML = s + '</svg>';
+    // top-down map
+    const cv = el.querySelector('#map'), D = ctx.D, hb = ctx.hb;
+    if (D && ctx.heat) {
+      const P = (x, z) => [(x - hb.x0) / hb.s * 512, (z - hb.z0) / hb.s * 512];
+      ctx.heat.render(cv, { radius: 18, background: c => { c.fillStyle = '#f3f1ec'; c.fillRect(0, 0, 512, 512); c.strokeStyle = '#9aa0a6'; c.lineWidth = 2; for (const r of D.roads) { c.beginPath(); r.pts.forEach((p, i) => c[i ? 'lineTo' : 'moveTo'](...P(...p))); c.stroke(); } c.fillStyle = '#c9c2b5'; for (const b of D.buildings) { c.beginPath(); b.pts.forEach((p, i) => c[i ? 'lineTo' : 'moveTo'](...P(...p))); c.fill(); } } });
+      const c = cv.getContext('2d'); for (const t of T) if (t.x != null) { const [x, y] = P(t.x, t.z); c.fillStyle = t.outcome === 'hit' ? '#00a05a' : '#e6261f'; c.beginPath(); c.arc(x, y, 6, 0, 7); c.fill(); }
+      const [sx, sy] = P(ctx.sensor.sx, ctx.sensor.sz); c.strokeStyle = '#ffb400'; c.lineWidth = 2; c.beginPath(); c.arc(sx, sy, ctx.cfg.sensor_range / hb.s * 512, 0, 7); c.stroke();
+      ctx.figures.push({ name: 'map heat', canvas: cv });
+    }
+  }
+});
+</script>
+</body></html>

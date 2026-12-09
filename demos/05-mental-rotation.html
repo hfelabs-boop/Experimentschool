@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mental rotation 3D</title>
+<meta name="claude:search" content="Shepard and Metzler mental rotation task in Three.js: two 3D cube figures, decide if they are the same object rotated or mirror images. Rendering style, camera, rotation axis and drag-to-explore are settings; the debrief fits reaction time against rotation angle.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;700;800&family=Heebo:wght@400;700;800&display=swap">
+<link rel="stylesheet" href="../core/expkit.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head><body>
+<script src="../core/expkit.js"></script>
+<script src="../core/prompts.js"></script>
+<script type="module">
+import * as THREE from 'three';
+const K = ExpKit;
+
+/* ---- Shepard–Metzler figure generator: 4 arms of cubes, each arm on a new axis; must be chiral ---- */
+const ROTS = (() => { const out = [], P = [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]], ps = [1,-1,-1,1,1,-1];
+  P.forEach((p, pi) => { for (let s = 0; s < 8; s++) { const sg = [s & 1 ? -1 : 1, s & 2 ? -1 : 1, s & 4 ? -1 : 1]; if (ps[pi] * sg[0] * sg[1] * sg[2] === 1) out.push(v => [sg[0] * v[p[0]], sg[1] * v[p[1]], sg[2] * v[p[2]]]); } }); return out; })();
+const canon = cs => { const m = [0, 1, 2].map(i => Math.min(...cs.map(c => c[i]))); return cs.map(c => c.map((v, i) => v - m[i]).join(',')).sort().join(';'); };
+const chiral = cs => { const mir = canon(cs.map(([x, y, z]) => [-x, y, z])); return !ROTS.some(R => canon(cs.map(R)) === mir); };
+function makeShape(r) {
+  for (let t = 0; t < 500; t++) {
+    const cs = [[0, 0, 0]]; let prev = -1, ok = true;
+    for (const len of [3, 3, 2, 2].map(l => l + (r() < 0.3 ? 1 : 0))) {
+      let ax; do ax = Math.floor(r() * 3); while (ax === prev); prev = ax; const dir = r() < 0.5 ? 1 : -1;
+      for (let k = 0; k < len; k++) { const p = cs[cs.length - 1].slice(); p[ax] += dir; if (cs.some(c => c[0] === p[0] && c[1] === p[1] && c[2] === p[2])) { ok = false; break; } cs.push(p); }
+      if (!ok) break;
+    }
+    if (ok && chiral(cs)) { const m = [0, 1, 2].map(i => K.mean(cs.map(c => c[i]))); return cs.map(c => c.map((v, i) => v - m[i])); }
+  }
+}
+
+K.app({
+  id: 'mental_rotation', version: '1.0', level: 'L3', color: '#00a05a', title: 'Mental rotation — first 3D step',
+  blurb: 'Three.js at its simplest: two objects, one camera, no world. Fidelity becomes a setting.',
+  prompt: (window.LAB_PROMPTS || {}).rotation,
+  instructions: `<p>Two cube figures appear. Is the right one the <b>same object</b> turned around, or its <b>mirror image</b>?</p>
+  <p>Press <b>F</b> = same, <b>J</b> = mirror (or click the buttons). Be fast and accurate.</p>
+  <p class="xk-mute">Classic finding (Shepard & Metzler, 1971): reaction time grows in a straight line with the rotation angle, as if people turn the object in their head. The slope gives the "mental rotation speed".</p>`,
+  params: [
+    { group: 'Design' },
+    { key: 'angles', label: 'Rotation angles', unit: 'degrees, comma list', type: 'text', default: '0,40,80,120,160' },
+    { key: 'axes', label: 'Rotation axis', type: 'select', options: ['both', 'picture plane', 'depth'], default: 'both', help: 'Picture plane = turning like a clock hand. Depth = turning around the vertical axis.' },
+    { key: 'reps', label: 'Repetitions of each cell', type: 'number', default: 1, min: 1, max: 10, help: 'Trials = angles × axes × (same, mirror) × repetitions.' },
+    { key: 'new_shape', label: 'New random figure every trial', type: 'bool', default: true },
+    { group: 'Visual fidelity' },
+    { key: 'style', label: 'Rendering', type: 'select', options: ['flat colour', 'lit (Lambert)', 'lit + shadows', 'outline only'], default: 'lit (Lambert)' },
+    { key: 'edges', label: 'Black cube edges', type: 'bool', default: true },
+    { key: 'camera', label: 'Camera', type: 'select', options: ['perspective', 'orthographic'], default: 'perspective' },
+    { key: 'fov', label: 'Field of view (perspective)', unit: 'degrees', type: 'number', default: 35, min: 10, max: 90 },
+    { group: 'Interaction' },
+    { key: 'explore', label: 'Allow dragging the left figure to rotate it', type: 'bool', default: false, help: 'Turns a perception task into an exploration task; rotations are logged.' },
+    { key: 'timeout_ms', label: 'Time limit per trial', unit: 'ms', type: 'number', default: 15000 },
+    { key: 'feedback', label: 'Correct / wrong feedback', type: 'bool', default: true }
+  ],
+  presets: {
+    'Classic (picture plane + depth)': { axes: 'both', style: 'outline only', edges: true },
+    'Low fidelity flat': { style: 'flat colour', edges: true },
+    'High fidelity lit + shadows': { style: 'lit + shadows', edges: false },
+    'Exploration mode': { explore: true, timeout_ms: 30000 }
+  },
+  measures: [
+    { name: 'angle_deg', unit: 'degrees', desc: 'Rotation between the two figures.' },
+    { name: 'axis', unit: 'category', desc: 'picture (around the viewing line) | depth (around the vertical axis).' },
+    { name: 'pair', unit: 'category', desc: 'same | mirror' },
+    { name: 'response', unit: 'category', desc: 'same | mirror | none (time limit)' },
+    { name: 'rt_ms', unit: 'ms', desc: 'First frame with both figures to the key press.' },
+    { name: 'drag_deg', unit: 'degrees', desc: 'Total rotation the participant applied by dragging (exploration mode).' },
+    { name: 'fps', unit: 'frames/s', desc: 'Measured rendering rate during the trial — the cost of the chosen fidelity.' }
+  ],
+
+  async run(ctx) {
+    const { S, cfg, rng, stage } = ctx;
+    const W = stage.clientWidth, H = stage.clientHeight;
+    const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setSize(W, H); renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+    renderer.shadowMap.enabled = cfg.style === 'lit + shadows';
+    stage.appendChild(renderer.domElement); renderer.domElement.style.cssText = 'position:absolute;inset:0';
+    const scene = new THREE.Scene(); scene.background = new THREE.Color(0x8a8a8a);
+    const cam = cfg.camera === 'orthographic' ? new THREE.OrthographicCamera(-W / H * 9, W / H * 9, 9, -9, 0.1, 100) : new THREE.PerspectiveCamera(cfg.fov, W / H, 0.1, 100);
+    cam.position.set(0, 0, cfg.camera === 'orthographic' ? 30 : 9 / Math.tan(cfg.fov * Math.PI / 360) + 4); cam.lookAt(0, 0, 0);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.2));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(6, 12, 10); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024);
+    Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 10, bottom: -10 }); scene.add(sun);
+    if (cfg.style === 'lit + shadows') { const fl = new THREE.Mesh(new THREE.PlaneGeometry(60, 30), new THREE.ShadowMaterial({ opacity: 0.25 })); fl.rotation.x = -Math.PI / 2; fl.position.y = -6.5; fl.receiveShadow = true; scene.add(fl); }
+    const mat = cfg.style === 'flat colour' ? new THREE.MeshBasicMaterial({ color: 0xf2efe6 }) : cfg.style === 'outline only' ? new THREE.MeshBasicMaterial({ color: 0xffffff }) : new THREE.MeshLambertMaterial({ color: 0xf2efe6 });
+    const box = new THREE.BoxGeometry(1, 1, 1), edgeG = new THREE.EdgesGeometry(box), edgeM = new THREE.LineBasicMaterial({ color: 0x111111 });
+    const build = cs => { const g = new THREE.Group(); for (const c of cs) { const m = new THREE.Mesh(box, mat); m.position.set(...c); m.castShadow = true; g.add(m); if (cfg.edges || cfg.style === 'outline only') { const e = new THREE.LineSegments(edgeG, edgeM); e.position.set(...c); g.add(e); } } return g; };
+    const ui = ctx.add(`<div style="position:absolute;bottom:34px;left:50%;transform:translateX(-50%);display:flex;gap:14px"><button class="xk-btn" data-r="same" style="background:#fff;color:#111">F · Same</button><button class="xk-btn" data-r="mirror" style="background:#fff;color:#111">J · Mirror</button></div>`);
+    let frames = 0, running = true; const loop = () => { if (!running) return; frames++; renderer.render(scene, cam); requestAnimationFrame(loop); }; loop();
+    ctx.cleanup = () => { running = false; renderer.dispose(); };
+
+    const angles = cfg.angles.split(',').map(Number).filter(isFinite), axes = cfg.axes === 'both' ? ['picture', 'depth'] : [cfg.axes === 'depth' ? 'depth' : 'picture'];
+    let plan = []; for (let r = 0; r < cfg.reps; r++) for (const a of angles) for (const ax of axes) for (const pair of ['same', 'mirror']) plan.push({ a, ax, pair });
+    plan = K.shuffle(plan, rng);
+    let shape = makeShape(rng);
+    for (let i = 0; i < plan.length && !ctx.aborted; i++) {
+      const p = plan[i]; if (cfg.new_shape) shape = makeShape(rng);
+      const L = build(shape), R = build(p.pair === 'same' ? shape : shape.map(([x, y, z]) => [-x, y, z]));
+      const q0 = new THREE.Quaternion().setFromEuler(new THREE.Euler((15 + rng() * 25) * Math.PI / 180, rng() * Math.PI * 2, 0));
+      const qa = new THREE.Quaternion().setFromAxisAngle(p.ax === 'depth' ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1), p.a * Math.PI / 180);
+      L.quaternion.copy(q0); R.quaternion.copy(qa.multiply(q0));
+      L.position.x = -5.2; R.position.x = 5.2; scene.add(L, R);
+      /* exploration: drag rotates the left figure; each drag step is logged */
+      let drag = null, dragDeg = 0;
+      const pd = e => { if (cfg.explore && !e.target.closest('button')) drag = { x: e.clientX, y: e.clientY }; };
+      const pmv = e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag = { x: e.clientX, y: e.clientY };
+        const qy = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), dx * 0.01), qx = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), dy * 0.01);
+        L.quaternion.premultiply(qy).premultiply(qx); dragDeg += Math.hypot(dx, dy) * 0.01 * 57.3; S.stream('manipulation', { t: S.t(e.timeStamp), trial: i + 1, dx, dy }); };
+      const pu = () => drag = null;
+      stage.addEventListener('pointerdown', pd); stage.addEventListener('pointermove', pmv); addEventListener('pointerup', pu);
+      const f0 = frames, onset = await K.frame(); S.log('pair_on', { trial: i + 1 }, onset);
+      const r = await new Promise(res => {
+        let done = false; const fin = x => { if (done) return; done = true; removeEventListener('keydown', kh); ui.onclick = null; clearTimeout(to); res(x); };
+        const kh = e => { const k = e.key.toLowerCase(); if (k === 'f' || k === 'j') fin({ resp: k === 'f' ? 'same' : 'mirror', t: e.timeStamp }); };
+        addEventListener('keydown', kh); ui.onclick = e => { const b = e.target.closest('[data-r]'); if (b) fin({ resp: b.dataset.r, t: e.timeStamp }); };
+        const to = setTimeout(() => fin({ resp: 'none', t: null }), cfg.timeout_ms);
+        if (ctx.autopilot) setTimeout(() => fin({ resp: rng() < 0.9 ? p.pair : (p.pair === 'same' ? 'mirror' : 'same'), t: performance.now() }), 600 + p.a * 8 * (0.8 + rng() * 0.4));
+      });
+      const dur = (performance.now() - onset) / 1000;
+      stage.removeEventListener('pointerdown', pd); stage.removeEventListener('pointermove', pmv); removeEventListener('pointerup', pu);
+      const correct = r.resp === p.pair;
+      S.trial({ angle_deg: p.a, axis: p.ax, pair: p.pair, response: r.resp, correct: correct ? 1 : 0, rt_ms: r.t ? K.round(r.t - onset, 1) : null, drag_deg: K.round(dragDeg, 1), fps: K.round((frames - f0) / dur, 1), style: cfg.style });
+      scene.remove(L, R);
+      if (cfg.feedback && r.resp !== 'none') { const f = ctx.add(`<div class="xk-center" style="font:800 34px Figtree;color:${correct ? '#063' : '#900'};pointer-events:none">${correct ? 'Correct' : 'Wrong'}</div>`); await ctx.wait(450); f.remove(); }
+      await ctx.wait(300);
+    }
+  },
+
+  debrief(ctx, el) {
+    const T = ctx.S.trials, ok = T.filter(t => t.correct && t.pair === 'same' && t.rt_ms != null);
+    /* least-squares line RT = a + b·angle */
+    const fit = rows => { const n = rows.length; if (n < 2) return null; const mx = K.mean(rows.map(r => r.angle_deg)), my = K.mean(rows.map(r => r.rt_ms));
+      const sxx = rows.reduce((s, r) => s + (r.angle_deg - mx) ** 2, 0); if (!sxx) return null; const b = rows.reduce((s, r) => s + (r.angle_deg - mx) * (r.rt_ms - my), 0) / sxx; return { a: my - b * mx, b, mx, my, n }; };
+    const f = fit(ok);
+    el.innerHTML = `<h2>Results</h2><div class="xk-tiles" id="ti"></div>
+      <h3>Reaction time against rotation angle (correct "same" trials)</h3><div class="xk-fig" id="c1"></div>
+      <p class="xk-cap">Dots = trials, lines = mean per angle for each axis. A straight rising line is the mental rotation signature.</p>
+      ${f ? `<details class="xk-raw"><summary>The straight-line fit, step by step</summary><ol>
+        <li>Mean angle = ${f.mx.toFixed(1)}°, mean RT = ${f.my.toFixed(0)} ms (n = ${f.n} trials)</li>
+        <li>Slope b = Σ(angle − ${f.mx.toFixed(1)}) × (RT − ${f.my.toFixed(0)}) ÷ Σ(angle − ${f.mx.toFixed(1)})² = <b>${f.b.toFixed(2)} ms per degree</b></li>
+        <li>Intercept a = ${f.my.toFixed(0)} − ${f.b.toFixed(2)} × ${f.mx.toFixed(1)} = <b>${f.a.toFixed(0)} ms</b> (time to see, compare and press, with no rotation)</li>
+        <li>Rotation speed = 1000 ÷ ${f.b.toFixed(2)} = <b>${(1000 / f.b).toFixed(0)} degrees per second</b></li></ol></details>` : ''}`;
+    K.tiles(el.querySelector('#ti'), [
+      { label: 'accuracy', value: K.fmt(T.filter(t => t.correct).length / Math.max(1, T.length) * 100) + '%' },
+      { label: 'slope (ms per degree)', value: f ? K.fmt(f.b, 2) : '—' }, { label: 'intercept (ms)', value: f ? K.fmt(f.a) : '—' },
+      { label: 'rotation speed (°/s)', value: f && f.b > 0 ? K.fmt(1000 / f.b) : '—' },
+      { label: 'mean frame rate', value: K.fmt(K.mean(T.map(t => t.fps).filter(Boolean))) + ' fps' }
+    ]);
+    const means = ax => [...new Set(ok.map(t => t.angle_deg))].sort((a, b) => a - b).map(a => ({ x: a, y: K.mean(ok.filter(t => t.axis === ax && t.angle_deg === a).map(t => t.rt_ms)) })).filter(p => isFinite(p.y));
+    K.chart(el.querySelector('#c1'), { xLabel: 'rotation angle (degrees)', yLabel: 'RT (ms)', series: [
+      { name: 'picture plane', type: 'both', points: means('picture') }, { name: 'depth', type: 'both', color: '#e6261f', points: means('depth') },
+      { name: 'single trials', type: 'dots', color: '#999', r: 2.5, points: ok.map(t => ({ x: t.angle_deg, y: t.rt_ms, o: 0.5 })) }] });
+  }
+});
+</script>
+</body></html>
