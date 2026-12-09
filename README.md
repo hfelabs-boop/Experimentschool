@@ -1,6 +1,6 @@
 # Experiment Prompt Lab · מעבדת פרומפטים לניסויים
 
-A teaching repository: **how to prompt an AI to build browser experiments**, shown as a ladder of seven working demos that rise in fidelity — from a reaction-time task to a 3D city built from OpenStreetMap data with a layer panel. Every demo shows the prompt that builds it.
+A teaching repository: **how to prompt an AI to build browser experiments**, shown as a ladder of eight working demos that rise in fidelity — from a reaction-time task to a 3D city built from OpenStreetMap data with a layer panel. Every demo shows the prompt that builds it.
 
 | Level | Demo | What it adds |
 |---|---|---|
@@ -11,6 +11,7 @@ A teaching repository: **how to prompt an AI to build browser experiments**, sho
 | L3 | `demos/05-mental-rotation.html` — Shepard–Metzler (Three.js) | procedural 3D stimuli, rendering style as a setting, regression slope, fps |
 | L4 | `demos/06-scene-search.html` — 3D visual search | four fidelity levels, raycast picking, camera path, view-direction heatmap |
 | L5 | `demos/07-osm-world.html` — OpenStreetMap world | OSM loading (synthetic / file / live), layer registry + panel, layer timeline |
+| L6 | `demos/08-border-lookout.html` — Border lookout (real map) | one trimmed geo data file (`data/border-geo.json`), threat / not-threat classification, signal detection (d′, c), pan/zoom stream, map heatmap |
 
 ## Run
 ```bash
@@ -30,6 +31,7 @@ core/expkit.css      shared look (neutral grey stage)
 core/prompts.js      every prompt — single source of truth (site + demos read it)
 prompts/*.md         the prompts as markdown — regenerate with: node scripts/export-prompts.mjs
 demos/NN-*.html      one experiment per file
+data/border-geo.json trimmed real map for demo 08 (rebuild: node scripts/build-border-geo.mjs geo.json)
 ```
 
 ## Data format (same in every demo)
@@ -44,4 +46,4 @@ All times are milliseconds from session start, measured with `performance.now()`
 Copy the closest demo, replace `run(ctx)` and `debrief(ctx, el)`, list its `params`, `presets` and `measures`, and add its prompt to `core/prompts.js`.
 
 ## Credits
-Map data © OpenStreetMap contributors (ODbL) when real data is loaded. The built-in town in demo 7 is synthetic. Three.js r160 from jsDelivr.
+Map data © OpenStreetMap contributors (ODbL) when real data is loaded. The built-in town in demo 7 is synthetic. Demo 8 uses OSM roads/rivers/places and SRTM contours (trimmed); its entities are simulated. Three.js r160 from jsDelivr.

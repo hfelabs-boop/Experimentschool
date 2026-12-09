@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Border lookout — real map, classify entities</title>
+<meta name="claude:search" content="Observation-post simulation on a real tactical map of the Israel–Lebanon border (OpenStreetMap + SRTM contours): entities appear near the border, the observer inspects each and classifies it as threat or not threat. Signal detection (d', criterion), decision time by cue and behaviour, pan/zoom stream and a map heatmap. Structured data module, no 3D.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;700;800&family=Heebo:wght@400;700;800&display=swap">
+<link rel="stylesheet" href="../core/expkit.css">
+<style>
+.lk-hud{position:absolute;top:10px;left:12px;display:flex;gap:14px;flex-wrap:wrap;background:#0f1513;color:#e7ede9;padding:8px 12px;border-radius:8px;font:700 14px Figtree,Heebo,sans-serif}
+.lk-hud b{color:#ffb22e;font-variant-numeric:tabular-nums}
+.lk-card{position:absolute;right:12px;bottom:12px;width:min(300px,calc(100% - 24px));background:#0f1513;color:#e7ede9;border:1px solid #33433d;border-radius:12px;padding:14px;font:14px/1.5 Figtree,Heebo,sans-serif}
+.lk-card h4{margin:0 0 6px;font-size:16px}.lk-card dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:0 0 10px}.lk-card dt{color:#8d9e97}.lk-card dd{margin:0;font-weight:700}
+.lk-card .dec{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.lk-card button{min-height:44px;border-radius:8px;border:2px solid;font:800 15px Figtree,Heebo,sans-serif;cursor:pointer;color:#fff}
+.lk-card .t{background:#b3261e;border-color:#ff4f4f}.lk-card .s{background:#1b6b45;border-color:#33d68a}
+.lk-card kbd{font:600 11px ui-monospace,monospace;opacity:.8;margin-inline-start:4px}
+.lk-card .none{color:#8d9e97}
+</style>
+</head><body>
+<script src="../core/expkit.js"></script>
+<script src="../core/prompts.js"></script>
+<script>
+{
+const K = ExpKit, TAU = Math.PI * 2, clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const GROUPS = { person: { v: 1.3, he: 'Person' }, vehicle: { v: 12, he: 'Vehicle' }, animal: { v: 1.6, he: 'Animal' } };
+
+/* ================= 1. DATA: one structured geo file (data/border-geo.json) ================= */
+const LAT0 = 33.2, LON0 = 35.45, KX = 111320 * Math.cos(LAT0 * Math.PI / 180), KY = 110950;
+const proj = (lat, lon) => ({ x: (lon - LON0) * KX, y: -(lat - LAT0) * KY });
+const bboxOf = p => { let a = 1e12, b = 1e12, c = -1e12, d = -1e12; for (let i = 0; i < p.length; i += 2) { if (p[i] < a) a = p[i]; if (p[i + 1] < b) b = p[i + 1]; if (p[i] > c) c = p[i]; if (p[i + 1] > d) d = p[i + 1]; } return [a, b, c, d]; };
+const inPoly = (p, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) c = !c; } return c; };
+function nearestOn(p, line) {          // nearest point on a polyline: {d, x, y, tx, ty (unit tangent)}
+  let best = { d: 1e15 };
+  for (let i = 0; i < line.length - 1; i++) {
+    const a = line[i], b = line[i + 1], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1;
+    const t = clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / l2, 0, 1), x = a.x + dx * t, y = a.y + dy * t, d = Math.hypot(p.x - x, p.y - y);
+    if (d < best.d) best = { d, x, y, tx: dx / Math.sqrt(l2), ty: dy / Math.sqrt(l2), i };
+  } return best;
+}
+async function loadGeo() {
+  const g = await (await fetch('../data/border-geo.json')).json(), s = g.meta.scale;
+  const lines = (arr, f = a => a) => arr.map(it => { const raw = f(it), p = raw.map(v => v * s); return { p, bb: bboxOf(p) }; });
+  const G = { meta: g.meta, X0: g.meta.x0 * s, Y0: g.meta.y0 * s, X1: g.meta.x1 * s, Y1: g.meta.y1 * s };
+  G.border = []; for (let i = 0; i < g.border.length; i += 2) G.border.push({ x: g.border[i] * s, y: g.border[i + 1] * s });
+  G.leb = G.border.concat([proj(33.6, 35.95), proj(33.6, 34.9), proj(33.094, 34.9)]);   // polygon of Lebanon, to tell the sides apart
+  G.rivers = lines(g.rivers);
+  G.roads = g.roads.map(([k, a]) => ({ k, ...lines([a])[0] })).sort((a, b) => a.k - b.k);
+  G.contours = g.contours.map(([lev, a]) => ({ lev, ...lines([a])[0] }));
+  G.places = g.places.map(([n, r, x, y]) => ({ n, r, x: x * s, y: y * s }));
+  // unit normals of each border segment, oriented towards Lebanon
+  G.seg = []; for (let i = 0; i < G.border.length - 1; i++) {
+    const a = G.border[Math.max(0, i - 3)], b = G.border[Math.min(G.border.length - 1, i + 4)], l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    let nx = -(b.y - a.y) / l, ny = (b.x - a.x) / l; const m = { x: (G.border[i].x + G.border[i + 1].x) / 2, y: (G.border[i].y + G.border[i + 1].y) / 2 };
+    if (!inPoly({ x: m.x + nx * 300, y: m.y + ny * 300 }, G.leb)) { nx = -nx; ny = -ny; }
+    G.seg.push({ nx, ny, l: Math.hypot(G.border[i + 1].x - G.border[i].x, G.border[i + 1].y - G.border[i].y) });
+  }
+  const n = G.seg.length; G.sectors = { all: [0, n], west: [0, n / 3 | 0], centre: [n / 3 | 0, 2 * n / 3 | 0], east: [2 * n / 3 | 0, n] };
+  return G;
+}
+
+/* ================= 2. STATIC MAP DRAW (cached; redrawn only when the view changes) ================= */
+const COL = { bg: '#161d1a', leb: '#1c2420', cont: '#33443c', river: '#3d6f86', road: ['', '', '', '#56655e', '#6b7d74', '', '#8a9c92'], border: '#ffd23f', place: '#c9d3ce' };
+function drawMap(c, G, V, W, H, o, dpr = 1) {
+  c.setTransform(dpr, 0, 0, dpr, 0, 0); c.fillStyle = COL.bg; c.fillRect(0, 0, W, H);
+  const mpp = V.mpp, X = x => (x - V.cx) / mpp + W / 2, Y = y => (y - V.cy) / mpp + H / 2;
+  const vx0 = V.cx - W / 2 * mpp, vx1 = V.cx + W / 2 * mpp, vy0 = V.cy - H / 2 * mpp, vy1 = V.cy + H / 2 * mpp;
+  const vis = bb => bb[2] >= vx0 && bb[0] <= vx1 && bb[3] >= vy0 && bb[1] <= vy1;
+  c.beginPath(); G.leb.forEach((p, i) => c[i ? 'lineTo' : 'moveTo'](X(p.x), Y(p.y))); c.closePath(); c.fillStyle = COL.leb; c.fill();
+  const poly = (p, close) => { c.beginPath(); for (let i = 0; i < p.length; i += 2) c[i ? 'lineTo' : 'moveTo'](X(p[i]), Y(p[i + 1])); if (close) c.closePath(); };
+  c.lineJoin = 'round';
+  if (o.show_contours) { c.strokeStyle = COL.cont; for (const k of G.contours) if (vis(k.bb) && (mpp < 60 || k.lev % 200 === 0)) { c.lineWidth = k.lev % 500 === 0 ? 1.2 : 0.7; poly(k.p); c.stroke(); } }
+  if (o.show_rivers) { c.strokeStyle = COL.river; c.lineWidth = 1.2; for (const r of G.rivers) if (vis(r.bb)) { poly(r.p); c.stroke(); } }
+  if (o.show_roads) for (const r of G.roads) if (vis(r.bb) && (r.k >= 4 || mpp < 45)) { c.strokeStyle = COL.road[r.k] || '#56655e'; c.lineWidth = r.k >= 6 ? 1.8 : 1; poly(r.p); c.stroke(); }
+  c.strokeStyle = COL.border; c.lineWidth = 2.6; c.beginPath(); G.border.forEach((p, i) => c[i ? 'lineTo' : 'moveTo'](X(p.x), Y(p.y))); c.stroke();
+  if (o.show_places) { c.font = '600 12px Heebo, sans-serif'; c.textAlign = 'center'; for (const p of G.places) { if (p.r > 2 && mpp > 40) continue; if (p.r > 3) continue; const x = X(p.x), y = Y(p.y); if (x < -40 || y < -20 || x > W + 40 || y > H + 20) continue;
+    c.fillStyle = COL.place; c.fillRect(x - 2, y - 2, 4, 4); c.fillStyle = p.r <= 2 ? '#e7ede9' : COL.place; c.fillText(p.n, x, y - 6); } }
+}
+
+K.app({
+  id: 'border_lookout', version: '1.0', level: 'L6', color: '#33843c', title: 'Border lookout — real map, classify entities',
+  blurb: 'Real geography as a structured data module. Entities appear near a border; you inspect each one and decide: threat or not.',
+  demoButton: true,
+  prompt: (window.LAB_PROMPTS || {}).border,
+  instructions: `<p>A tactical map of a real border area (OpenStreetMap roads, rivers, places and elevation contours). The <b style="color:#b08a00">yellow line</b> is the border.</p>
+  <p>Amber markers appear near it — <b>people</b> (circle), <b>vehicles</b> (square), <b>animals</b> (triangle). <b>Click a marker</b> to inspect it, then decide: <b>Threat</b> (key <kbd>1</kbd>) or <b>Not a threat</b> (key <kbd>2</kbd>).</p>
+  <p>Drag to pan, scroll to zoom. <kbd>N</kbd> jumps to the oldest marker still waiting. Answer before the time limit; unanswered markers are logged as <i>timeout</i>.</p>
+  <p class="xk-mute">The card shows what a real observer would see: type, distance to the border, which way it is heading, and any visible cue. Behaviour and cues are <i>probabilistic</i> hints — not a guarantee. That is what makes it a signal-detection task: you will get d′ (sensitivity) and c (criterion) at the end.</p>
+  <p class="xk-mute">Map data © OpenStreetMap contributors (ODbL); contours from SRTM. Entities are simulated. The map file is a trimmed copy (main roads only, 100 m contours).</p>`,
+  params: [
+    { group: 'Session' },
+    { key: 'duration_s', label: 'Session length', unit: 's', type: 'number', default: 180, min: 30, max: 1800 },
+    { key: 'decision_s', label: 'Time allowed per marker', unit: 's', type: 'number', default: 25, min: 3, max: 120 },
+    { key: 'feedback', label: 'Show correct / wrong after each decision', type: 'bool', default: true },
+    { group: 'Where and how many' },
+    { key: 'sector', label: 'Border sector', type: 'select', options: ['west', 'centre', 'east', 'all'], default: 'centre' },
+    { key: 'spawn', label: 'New markers appear', type: 'select', options: ['inside the current view', 'anywhere in the sector'], default: 'inside the current view', help: '"Anywhere" adds a search component: you must pan to find them.' },
+    { key: 'gap_min', label: 'Shortest gap between markers', unit: 's', type: 'number', default: 4 },
+    { key: 'gap_max', label: 'Longest gap between markers', unit: 's', type: 'number', default: 12 },
+    { key: 'max_active', label: 'Max markers at once', type: 'number', default: 8, min: 1, max: 40 },
+    { key: 'dist_km', label: 'Farthest spawn from border', unit: 'km', type: 'number', default: 2.5, step: 0.5 },
+    { key: 'side', label: 'Side of the border', type: 'select', options: ['both', 'Lebanon', 'Israel'], default: 'both' },
+    { group: 'Who is out there' },
+    { key: 'pct_person', label: 'People', unit: '%', type: 'number', default: 55 },
+    { key: 'pct_vehicle', label: 'Vehicles', unit: '%', type: 'number', default: 25 },
+    { key: 'pct_animal', label: 'Animals', unit: '%', type: 'number', default: 20 },
+    { key: 'threat_pct', label: 'Share of markers that are real threats', unit: '%', type: 'number', default: 30, min: 0, max: 100, help: 'The base rate. Observers shift their criterion c when this changes.' },
+    { key: 'animals_safe', label: 'Animals are never threats', type: 'bool', default: true },
+    { key: 'cues', label: 'Threats show a visible cue', type: 'bool', default: true, help: 'People who are real threats show "looking around / carrying an object" 80% of the time; safe people show it 15% of the time.' },
+    { key: 'speed_mult', label: 'Marker speed multiplier', type: 'number', default: 15, min: 1, max: 100, help: 'Real walking speed is invisible on a 25 km map, so movement is sped up.' },
+    { group: 'Map layers' },
+    { key: 'show_contours', label: 'Elevation contours', type: 'bool', default: true },
+    { key: 'show_roads', label: 'Roads', type: 'bool', default: true },
+    { key: 'show_rivers', label: 'Rivers', type: 'bool', default: true },
+    { key: 'show_places', label: 'Place names', type: 'bool', default: true }
+  ],
+  presets: {
+    'Default (centre sector)': {},
+    'Rare threats (5%) — vigilance': { threat_pct: 5, gap_min: 6, gap_max: 16, duration_s: 300 },
+    'Busy and fast': { gap_min: 2, gap_max: 5, max_active: 14, decision_s: 12 },
+    'Map stripped bare (roads only)': { show_contours: false, show_rivers: false, show_places: false },
+    'Search: anywhere in the sector': { spawn: 'anywhere in the sector', sector: 'all' }
+  },
+  measures: [
+    { name: 'trial = one marker', unit: '', desc: 'A row is written when the marker is classified, times out, or the session ends.' },
+    { name: 'group / type', unit: 'category', desc: 'person | vehicle | animal.' },
+    { name: 'behaviour', unit: 'category', desc: 'How the marker moves: approach | parallel | away | wander.' },
+    { name: 'is_threat', unit: '1/0', desc: 'Ground truth, set by the threat base rate.' },
+    { name: 'cue', unit: '1/0', desc: 'A visible cue was shown on the card (carrying an object / looking around).' },
+    { name: 'response', unit: 'category', desc: 'threat | safe | none (timeout).' },
+    { name: 'outcome', unit: 'category', desc: 'hit (threat, said threat) | miss | false_alarm | correct_rejection | open_at_end (still waiting when the session ended; excluded from d′).' },
+    { name: 'rt_ms', unit: 'ms', desc: 'From the first frame the marker was visible to the decision key/click.' },
+    { name: 'select_ms', unit: 'ms', desc: 'From appearance to the first click on the marker (detection + search time).' },
+    { name: 'dist_border_m / side', unit: 'm / text', desc: 'Distance to the border at decision, and which side it was on (Lebanon | Israel).' },
+    { name: 'crossed', unit: '1/0', desc: 'The marker crossed the border before the decision.' },
+    { name: 'view_mpp', unit: 'm/px', desc: 'Map scale at the decision (smaller = more zoomed in).' },
+    { name: 'view stream', unit: 'rows', desc: 't, view centre x/y (m), metres per pixel; 5 per second.' },
+    { name: 'select / pan events', unit: 'events', desc: 'type=select (entity), type=jump (N key).' }
+  ],
+
+  async run(ctx) {
+    const { S, cfg, rng, stage } = ctx, W = stage.clientWidth, H = stage.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
+    const msg = ctx.add(`<div class="xk-center" style="font-size:22px">Loading map…</div>`);
+    let G; try { G = await loadGeo(); } catch (e) { msg.remove(); await ctx.message(`<h2>Map file not found</h2><p>${K.esc(e.message)}</p><p>This page needs <code>data/border-geo.json</code>, so it must be served over http (e.g. <code>npx serve .</code>), not opened from a file.</p>`); throw new Error('aborted'); }
+    msg.remove(); ctx.G = G;
+    const [i0, i1] = G.sectors[cfg.sector] || G.sectors.centre, mid = G.border[(i0 + i1) >> 1];
+    const V = { cx: mid.x, cy: mid.y, mpp: cfg.sector === 'all' ? 70 : 24 };
+    Object.assign(S.meta, { sector: cfg.sector, map_source: 'OSM + SRTM (trimmed)' });
+
+    /* ---------- canvases: cached map + live overlay ---------- */
+    const base = document.createElement('canvas'); base.width = W * dpr; base.height = H * dpr;
+    const cv = document.createElement('canvas'); cv.width = W * dpr; cv.height = H * dpr; cv.style.cssText = `position:absolute;inset:0;width:${W}px;height:${H}px;cursor:grab;touch-action:none`;
+    stage.appendChild(cv); const c = cv.getContext('2d'), bc = base.getContext('2d');
+    let dirty = true; const redraw = () => { drawMap(bc, G, V, W, H, cfg, dpr); dirty = false; };
+    const X = x => (x - V.cx) / V.mpp + W / 2, Y = y => (y - V.cy) / V.mpp + H / 2, wx = px => V.cx + (px - W / 2) * V.mpp, wy = py => V.cy + (py - H / 2) * V.mpp;
+    const hud = ctx.add(`<div class="lk-hud"></div>`);
+    const card = ctx.add(`<div class="lk-card"></div>`);
+
+    /* ---------- entities ---------- */
+    const groupsW = [['person', cfg.pct_person], ['vehicle', cfg.pct_vehicle], ['animal', cfg.pct_animal]], wTot = groupsW.reduce((s, g) => s + g[1], 0) || 1;
+    const pickGroup = () => { let r = rng() * wTot; for (const [g, w] of groupsW) if ((r -= w) < 0) return g; return 'person'; };
+    const ents = []; let nid = 1, sel = null, nDone = 0;
+    function spawn(now) {
+      if (ents.filter(e => !e.done).length >= cfg.max_active) return;
+      const group = pickGroup(), inView = cfg.spawn.startsWith('inside');
+      let tot = 0; for (let i = i0; i < i1; i++) tot += G.seg[i].l;
+      for (let k = 0; k < 60; k++) {
+        let r = rng() * tot, si = i0; for (let i = i0; i < i1; i++) { if ((r -= G.seg[i].l) < 0) { si = i; break; } }
+        const a = G.border[si], b = G.border[si + 1], t = rng(), bx = a.x + (b.x - a.x) * t, by = a.y + (b.y - a.y) * t;
+        const sd = cfg.side === 'Lebanon' ? 1 : cfg.side === 'Israel' ? -1 : (rng() < 0.5 ? 1 : -1), d = 120 + rng() * (cfg.dist_km * 1000 - 120);
+        const p = { x: bx + G.seg[si].nx * d * sd, y: by + G.seg[si].ny * d * sd };
+        if (inPoly(p, G.leb) !== (sd > 0)) continue;
+        if (inView && (X(p.x) < 40 || X(p.x) > W - 40 || Y(p.y) < 70 || Y(p.y) > H - 40)) continue;
+        if (ents.some(o => !o.done && Math.hypot(o.x - p.x, o.y - p.y) < 150)) continue;
+        const threat = !(group === 'animal' && cfg.animals_safe) && rng() * 100 < cfg.threat_pct, r2 = rng();
+        const beh = threat ? (r2 < 0.7 ? 'approach' : r2 < 0.9 ? 'parallel' : 'wander') : (r2 < 0.25 ? 'approach' : r2 < 0.6 ? 'parallel' : r2 < 0.8 ? 'away' : 'wander');
+        const cue = group === 'person' && cfg.cues ? (threat ? rng() < 0.8 : rng() < 0.15) : false;
+        const nb = nearestOn(p, G.border);
+        let hdg = rng() * TAU; if (beh === 'approach') hdg = Math.atan2(nb.y - p.y, nb.x - p.x); else if (beh === 'away') hdg = Math.atan2(p.y - nb.y, p.x - nb.x); else if (beh === 'parallel') hdg = Math.atan2(nb.ty, nb.tx) + (rng() < 0.5 ? 0 : Math.PI);
+        const e = { id: nid++, group, beh, threat, cue, x: p.x, y: p.y, hdg, v: GROUPS[group].v * cfg.speed_mult * (0.85 + rng() * 0.3), born: now, on: null, selAt: null, done: false, crossed: false, side0: sd > 0, nb, until: 0, result: null };
+        ents.push(e); return e;
+      }
+    }
+    const approachOf = e => { const dx = e.nb.x - e.x, dy = e.nb.y - e.y, l = Math.hypot(dx, dy) || 1; return (Math.cos(e.hdg) * dx + Math.sin(e.hdg) * dy) / l; };
+    const headingText = e => { const a = approachOf(e); return a > 0.5 ? 'towards the border' : a < -0.5 ? 'away from the border' : 'along the border'; };
+    const sideOf = e => inPoly(e, G.leb) ? 'Lebanon' : 'Israel';
+
+    function finish(e, response, ts, why) {
+      if (e.done) return; e.done = true; nDone++;
+      const outcome = e.threat ? (response === 'threat' ? 'hit' : 'miss') : (response === 'threat' ? 'false_alarm' : 'correct_rejection');
+      const row = { entity: e.id, group: e.group, behaviour: e.beh, is_threat: e.threat ? 1 : 0, cue: e.cue ? 1 : 0, response, outcome: why === 'open' ? 'open_at_end' : outcome, correct: why === 'open' ? null : (outcome === 'hit' || outcome === 'correct_rejection' ? 1 : 0),
+        rt_ms: response === 'none' ? null : K.round(ts - e.on, 1), select_ms: e.selAt ? K.round(e.selAt - e.on, 1) : null, onset_t: S.t(e.on), dist_border_m: K.round(nearestOn(e, G.border).d, 0), side: sideOf(e), crossed: e.crossed ? 1 : 0,
+        x_m: K.round(e.x, 0), y_m: K.round(e.y, 0), view_mpp: K.round(V.mpp, 1), timeout: response === 'none' ? 1 : 0 };
+      S.trial(row); S.log('decide', { entity: e.id, response, outcome: row.outcome }, ts);
+      e.result = row.outcome; e.until = performance.now() + 2200; if (sel === e) sel = null; renderCard();
+    }
+    const decide = (resp, ts = performance.now()) => { if (sel && !sel.done) finish(sel, resp, ts, 'resp'); };
+
+    /* ---------- card ---------- */
+    function renderCard() {
+      if (!sel) { card.innerHTML = `<h4>No marker selected</h4><p class="none" style="margin:0">Click an amber marker to inspect it.<br>Waiting: <b>${ents.filter(e => !e.done).length}</b> · press <kbd>N</kbd> to jump to the oldest.</p>`; return; }
+      const d = nearestOn(sel, G.border).d;
+      card.innerHTML = `<h4>${GROUPS[sel.group].he} #${sel.id}</h4><dl><dt>Distance to border</dt><dd>${Math.round(d)} m (${sideOf(sel)} side)</dd><dt>Heading</dt><dd>${headingText(sel)}</dd><dt>Visible cue</dt><dd>${sel.cue ? 'looking around / carrying an object' : 'none'}</dd></dl>
+        <div class="dec"><button class="t" data-r="threat">Threat <kbd>1</kbd></button><button class="s" data-r="safe">Not a threat <kbd>2</kbd></button></div>`;
+    }
+    card.addEventListener('pointerdown', e => e.stopPropagation());
+    card.addEventListener('click', e => { const r = e.target.closest('button')?.dataset.r; if (r) decide(r, e.timeStamp); });
+    const onKey = e => { if (e.key === '1') decide('threat', e.timeStamp); else if (e.key === '2') decide('safe', e.timeStamp); else if (e.key.toLowerCase() === 'n') jump(e.timeStamp); };
+    addEventListener('keydown', onKey);
+    function select(e, ts) { sel = e; if (!e.selAt) e.selAt = ts; S.log('select', { entity: e.id }, ts); renderCard(); }
+    function jump(ts) { const e = ents.filter(o => !o.done).sort((a, b) => a.born - b.born)[0]; if (!e) return; V.cx = e.x; V.cy = e.y; dirty = true; S.log('jump', { entity: e.id }, ts); select(e, ts); }
+
+    /* ---------- pointer: pan, zoom, pick; cursor heat in map coordinates ---------- */
+    const HW = 880, HH = 565, hs = 100, heat = K.heatmap(HW, HH, 4), toH = (x, y) => [(x - G.X0) / hs, (y - G.Y0) / hs];
+    let drag = null, cursor = null;
+    cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, cx: V.cx, cy: V.cy, moved: false }; cv.style.cursor = 'grabbing'; });
+    cv.addEventListener('pointermove', e => {
+      const r = cv.getBoundingClientRect(); cursor = { x: wx(e.clientX - r.left), y: wy(e.clientY - r.top) };
+      if (drag) { const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.hypot(dx, dy) > 5) drag.moved = true; if (drag.moved) { V.cx = drag.cx - dx * V.mpp; V.cy = drag.cy - dy * V.mpp; dirty = true; } }
+    });
+    cv.addEventListener('pointerup', e => {
+      cv.style.cursor = 'grab'; const d = drag; drag = null; if (!d || d.moved) return;
+      const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top; let best = null, bd = 18;
+      for (const en of ents) if (!en.done) { const dd = Math.hypot(X(en.x) - px, Y(en.y) - py); if (dd < bd) { bd = dd; best = en; } }
+      if (best) select(best, e.timeStamp); else S.log('click_empty', { x_m: K.round(wx(px), 0), y_m: K.round(wy(py), 0) }, e.timeStamp);
+    });
+    cv.addEventListener('wheel', e => {
+      e.preventDefault(); const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top, ax = wx(px), ay = wy(py);
+      V.mpp = clamp(V.mpp * Math.exp(e.deltaY * 0.0015), 8, 120); V.cx = ax - (px - W / 2) * V.mpp; V.cy = ay - (py - H / 2) * V.mpp; dirty = true;
+    }, { passive: false });
+
+    /* ---------- main loop ---------- */
+    let running = true; ctx.cleanup = () => { running = false; removeEventListener('keydown', onKey); };
+    const t0 = performance.now(), tEnd = t0 + cfg.duration_s * 1000, gap = () => (cfg.gap_min + rng() * Math.max(0, cfg.gap_max - cfg.gap_min)) * 1000;
+    let prev = t0, nextSpawn = t0 + 800, lastView = 0, lastAuto = 0, pending = [];
+    renderCard();
+    await new Promise(done => {
+      const loop = now => {
+        if (!running || ctx.aborted || now >= tEnd) return done();
+        const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
+        if (dirty) redraw();
+        for (const e of ents) {
+          if (e.done) continue;
+          if (e.beh === 'wander') e.hdg += (rng() - 0.5) * 1.2 * dt * 3;
+          e.x += Math.cos(e.hdg) * e.v * dt; e.y += Math.sin(e.hdg) * e.v * dt; e.nb = nearestOn(e, G.border);
+          if ((inPoly(e, G.leb)) !== e.side0) e.crossed = true;
+          if (e.on && now - e.on > cfg.decision_s * 1000) finish(e, 'none', now, 'timeout');
+        }
+        for (const e of pending) { e.on = now; S.log('appear', { entity: e.id, group: e.group, behaviour: e.beh, is_threat: e.threat ? 1 : 0 }, now); } pending = [];   // onset = first frame drawn
+        if (now >= nextSpawn) { const e = spawn(now); if (e) pending.push(e); nextSpawn = now + gap(); if (!e) nextSpawn = now + 1500; }
+        if (sel && !sel.done && now - (sel._r || 0) > 400) { sel._r = now; renderCard(); }
+        if (ctx.autopilot && now - lastAuto > 500) { lastAuto = now; const e = ents.filter(o => !o.done && o.on && now - o.on > 1500 + (o.id % 5) * 600).sort((a, b) => a.born - b.born)[0];
+          if (e) { e.selAt = e.selAt || now; sel = e; const right = rng() < 0.8; finish(e, (e.threat === right) ? 'threat' : 'safe', now, 'resp'); } }
+        if (cursor) heat.add(...toH(cursor.x, cursor.y), dt * 1000);
+        if (now - lastView > 200) { lastView = now; S.stream('view', { t: S.t(now), cx_m: K.round(V.cx, 0), cy_m: K.round(V.cy, 0), mpp: K.round(V.mpp, 2) }); }
+        /* draw */
+        c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(base, 0, 0); c.setTransform(dpr, 0, 0, dpr, 0, 0);
+        for (const e of ents) {
+          if (e.done && now > e.until) continue; if (!e.on) continue;
+          const x = X(e.x), y = Y(e.y); if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
+          const col = e.done ? (ctx.cfg.feedback ? (e.result === 'hit' || e.result === 'correct_rejection' ? '#33d68a' : '#ff4f4f') : '#8d9e97') : '#ffb22e', r = 6;
+          c.fillStyle = col; c.strokeStyle = '#000'; c.lineWidth = 1.5; c.beginPath();
+          if (e.group === 'person') c.arc(x, y, r, 0, TAU); else if (e.group === 'vehicle') c.rect(x - r, y - r, 2 * r, 2 * r); else { c.moveTo(x, y - r - 1); c.lineTo(x + r + 1, y + r); c.lineTo(x - r - 1, y + r); c.closePath(); }
+          c.fill(); c.stroke();
+          if (!e.done) { const age = (now - e.on) / 1000, pulse = (age % 1.4) / 1.4; if (age < 6 && sel !== e) { c.strokeStyle = `rgba(255,178,46,${1 - pulse})`; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 8 + pulse * 18, 0, TAU); c.stroke(); } if (sel === e) { c.strokeStyle = '#fff'; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 13, 0, TAU); c.stroke(); } }
+        }
+        const alive = ents.filter(e => !e.done).length, tr = S.trials, hits = tr.filter(t => t.outcome === 'hit').length, fa = tr.filter(t => t.outcome === 'false_alarm').length;
+        hud.innerHTML = `<span>Waiting <b>${alive}</b></span><span>Classified <b>${nDone}</b></span><span>Hits <b>${hits}</b></span><span>False alarms <b>${fa}</b></span><span>Time <b>${Math.ceil((tEnd - now) / 1000)}</b> s</span>`;
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    });
+    for (const e of ents) if (!e.done && e.on) finish(e, 'none', performance.now(), 'open');
+    ctx.heat = heat; ctx.HW = HW; ctx.HH = HH; ctx.hs = hs;
+  },
+
+  debrief(ctx, el) {
+    const S = ctx.S, T = S.trials.filter(t => t.outcome !== 'open_at_end'), G = ctx.G, cnt = o => T.filter(t => t.outcome === o).length;
+    const hits = cnt('hit'), misses = cnt('miss'), fas = cnt('false_alarm'), crs = cnt('correct_rejection'), sd = K.sdt(hits, misses, fas, crs);
+    const answered = T.filter(t => t.rt_ms != null), rt = a => K.mean(a.map(t => t.rt_ms));
+    el.innerHTML = `<h2>Results</h2><div class="xk-tiles" id="ti"></div>
+      <div class="xk-grid"><div><h3>Decision time by who it was</h3><div id="b1"></div><h3>…by visible cue</h3><div id="b2"></div><h3>…by behaviour</h3><div id="b3"></div>
+      <p class="xk-cap">Decision time = from the marker appearing to your decision. With few markers per bar, treat differences as hints.</p></div>
+      <div><h3>Map: where you looked, and every decision</h3><div class="xk-fig"><canvas id="map"></canvas></div>
+      <p class="xk-cap">Heat = time the cursor spent there. Dots: green hit · red miss · amber false alarm · grey correct rejection.</p></div></div>`;
+    K.tiles(el.querySelector('#ti'), [
+      { label: 'markers classified', value: T.length }, { label: 'hits / threats', value: `${hits}/${hits + misses}` }, { label: 'false alarms', value: fas },
+      { label: "d′ (sensitivity)", value: K.fmt(sd.dprime, 2) }, { label: 'c (criterion; >0 cautious)', value: K.fmt(sd.c, 2) },
+      { label: 'mean decision time (s)', value: K.fmt(rt(answered) / 1000, 1) }, { label: 'timeouts', value: T.filter(t => t.timeout).length }, { label: 'crossed the border', value: T.filter(t => t.crossed).length }]);
+    const by = (key, vals, lab) => vals.map(v => ({ label: lab ? lab(v) : String(v), value: rt(answered.filter(t => t[key] === v)) })).filter(b => isFinite(b.value));
+    K.bars(el.querySelector('#b1'), by('group', ['person', 'vehicle', 'animal'], v => GROUPS[v].he).map((b, i) => ({ ...b, color: ['#33843c', '#0a5cff', '#ffb400'][i] })), { unit: ' ms' });
+    K.bars(el.querySelector('#b2'), by('cue', [1, 0], v => v ? 'cue shown' : 'no cue').map((b, i) => ({ ...b, color: ['#e6261f', '#7f7f7f'][i] })), { unit: ' ms' });
+    K.bars(el.querySelector('#b3'), by('behaviour', ['approach', 'parallel', 'away', 'wander']).map((b, i) => ({ ...b, color: ['#e6261f', '#ffb400', '#00a05a', '#7f7f7f'][i] })), { unit: ' ms' });
+    const cv = el.querySelector('#map');
+    if (G && ctx.heat) {
+      const { HW, HH, hs } = ctx, Pm = (x, y) => [(x - G.X0) / hs, (y - G.Y0) / hs];
+      ctx.heat.render(cv, { radius: 14, background: c => {
+        drawMap(c, G, { cx: (G.X0 + G.X1) / 2, cy: (G.Y0 + G.Y1) / 2, mpp: hs }, HW, HH, { show_contours: false, show_roads: false, show_rivers: true, show_places: false });
+        c.setTransform(1, 0, 0, 1, 0, 0);
+      } });
+      const c = cv.getContext('2d'), colr = { hit: '#00a05a', miss: '#e6261f', false_alarm: '#ffb400', correct_rejection: '#8d9e97' };
+      for (const t of T) { const [x, y] = Pm(t.x_m, t.y_m); c.fillStyle = colr[t.outcome] || '#fff'; c.strokeStyle = '#000'; c.lineWidth = 1; c.beginPath(); c.arc(x, y, 4, 0, 7); c.fill(); c.stroke(); }
+      ctx.figures.push({ name: 'map heat', canvas: cv });
+    }
+  }
+});
+}
+</script>
+</body></html>
