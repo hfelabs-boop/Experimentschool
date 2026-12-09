@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>מעבדת פרומפטים לניסויים</title>
-<meta name="claude:search" content="A Hebrew learning site and repository for writing AI prompts that build browser experiments: a ladder of eight working demos from a vigilance task, N-back and mouse-tracking Stroop through a dual task to Three.js mental rotation, a 3D search scene and an OpenStreetMap city with layers. Includes a master prompt, prompts per layer (settings, measurement, mouse kinematics, heatmap, export, debrief, layer panel), a measures reference with worked numbers and a glossary. Styled like a metro map.">
+<meta name="claude:search" content="A Hebrew learning site and repository for writing AI prompts that build browser experiments: a ladder of nine working demos from a vigilance task, N-back and mouse-tracking Stroop through a dual task to Three.js mental rotation, a 3D search scene and an OpenStreetMap city with layers. Includes a master prompt, prompts per layer (settings, measurement, mouse kinematics, heatmap, export, debrief, layer panel), a measures reference with worked numbers and a glossary. Styled like a metro map.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;700;800&family=Heebo:wght@400;500;800&display=swap">
 <style>
 /* VOICE: a clear teaching handbook — confident, practical, every term explained.
@@ -49,7 +49,7 @@ pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}html{scroll-padding-top:
   <span><i style="background:var(--blue)"></i>שכבת תחקור (Debrief)</span>
  </div>
  <p class="mute" style="margin:0">ארבעת הקווים עוברים בכל תחנה: לכל ניסוי, פשוט או מורכב, יש את אותן ארבע שכבות. רק המשימה ורמת הנאמנות החזותית משתנות. לחצו על תחנה כדי לפתוח את הדמו.</p>
- <div class="map scroll"><svg viewBox="0 0 1000 330" dir="ltr" style="direction:ltr" role="img" aria-label="מפת קו: שמונה תחנות מניסוי פשוט לסימולציה מורכבת" id="metro"></svg></div>
+ <div class="map scroll"><svg viewBox="0 0 1000 330" dir="ltr" style="direction:ltr" role="img" aria-label="מפת קו: תשע תחנות מניסוי פשוט לסימולציה מורכבת" id="metro"></svg></div>
 </div></header>
 
 <style>
@@ -122,7 +122,7 @@ pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}html{scroll-padding-top:
 @media(max-width:900px){.st{grid-template-columns:72px minmax(0,1fr)}.st>.pcol{grid-column:1/-1}}
 </style>
 <section class="band" id="ladder" style="background:var(--panel)"><div class="wrap">
- <h2>סולם הנאמנות: שמונה תחנות</h2>
+ <h2>סולם הנאמנות: תשע תחנות</h2>
  <p class="lede">"נאמנות" (Fidelity) = כמה הסביבה דומה למציאות. כל תחנה מוסיפה דבר אחד חדש על קודמתה — ומראה מה צריך להוסיף לפרומפט כדי לקבל אותו.</p>
  <div class="ladder" id="ladderList"></div>
 </div></section>
@@ -207,7 +207,10 @@ table.m{border-collapse:collapse;width:100%;font-size:15px}
 │  ├─ 05-mental-rotation.html
 │  ├─ 06-scene-search.html
 │  ├─ 07-osm-world.html
-│  └─ 08-border-lookout.html
+│  ├─ 08-border-lookout.html
+│  └─ 09-rover-drive.html
+├─ sims/
+│  └─ launcher-rover.html   ← finished 3D simulator (unchanged)
 ├─ data/
 │  └─ border-geo.json   ← real map for demo 08
 ├─ prompts/*.md        ← generated from prompts.js
@@ -263,21 +266,24 @@ const STATIONS = [
   { lv: 'L4', c: 'var(--blue)', key: 'scene', file: '06-scene-search.html', name: 'סצנת חיפוש — 4 רמות נאמנות', en: '3D search',
     what: 'עולם קטן עם משימה בתוכו. אותה משימה בארבע רמות פירוט — נמדדות זו מול זו.',
     adds: ['ניווט מצלמה ובחירת עצמים בקרן (raycast)', 'רמות נאמנות מוגדרות כנתונים', 'מסלול מצלמה + מפת חום של כיוון מבט'], tags: ['Raycast', 'InstancedMesh', 'מפה עליונה'] },
-  { lv: 'L5', c: 'var(--blue)', key: 'osm', file: '07-osm-world.html', name: 'עולם OSM עם שכבות', en: 'OSM world',
+  { lv: 'L5', c: 'var(--blue)', key: 'osm', file: '07-osm-world.html', name: 'עולם OSM עם שכבות', en: 'OSM',
     what: 'עיר מנתוני מפה, ישויות נעות, חיישן, ופאנל שכבות. הממשק עצמו הופך למשהו שמודדים.',
     adds: ['טעינת OSM: סינתטי / קובץ / חי', 'רישום שכבות ופאנל עם שקיפות', 'ציר זמן של שכבות + השוואה עם/בלי שכבת עזר'], tags: ['OpenStreetMap', 'שכבות', 'ניטור'] },
   { lv: 'L6', c: 'var(--green)', key: 'border', file: '08-border-lookout.html', name: 'עמדת תצפית על מפה אמיתית', en: 'Lookout',
     what: 'גיאוגרפיה אמיתית (כבישים, נחלים, יישובים, קווי גובה) כמודול נתונים מובנה. ישויות מופיעות ליד הגבול והמתצפת מסווג: איום או לא.',
-    adds: ['קובץ נתונים גיאוגרפי אחד מקוצץ, במקום תמונות ותלת-ממד כבדים', 'משימת סיווג עם תורת איתות: d′ ו-c, ושיעור בסיס כהגדרה', 'הזזה וזום כזרם נתונים + מפת חום בקואורדינטות של המפה'], tags: ['מפה אמיתית', 'סיווג', 'd′ / c', 'Canvas'] }
+    adds: ['קובץ נתונים גיאוגרפי אחד מקוצץ, במקום תמונות ותלת-ממד כבדים', 'משימת סיווג עם תורת איתות: d′ ו-c, ושיעור בסיס כהגדרה', 'הזזה וזום כזרם נתונים + מפת חום בקואורדינטות של המפה'], tags: ['מפה אמיתית', 'סיווג', 'd′ / c', 'Canvas'] },
+  { lv: 'L7', c: 'var(--green)', key: 'rover', file: '09-rover-drive.html', name: 'סימולטור רכב — נמדד מבחוץ', en: 'Rover',
+    what: 'סימולטור תלת-ממדי שלם וגדול (שטח, כפר, צמחייה, רחפן, מצלמות, גיימפד) שמוטמע כמו שהוא. הערכה עוטפת אותו בשכבת מדידה.',
+    adds: ['הטמעת דף קיים ב-iframe בלי לשנות אותו', 'מדידה מבחוץ: מקשים, כפתורי ממשק, גרירה, גיימפד', 'סיכום לפי חלונות זמן + דירוג עומס בסוף'], tags: ['iframe', 'מדידה חיצונית', 'Three.js', 'גיימפד'] }
 ];
 /* ---------- metro map ---------- */
 {
-  const pts = [[960, 250], [700, 250], [600, 150], [380, 150], [300, 70], [30, 70]];
-  const pos = [[930, 250], [845, 250], [755, 250], [530, 150], [430, 150], [255, 70], [158, 70], [62, 70]];
+  const pts = [[960, 250], [700, 250], [600, 150], [380, 150], [300, 70], [20, 70]];
+  const pos = [[930, 250], [845, 250], [755, 250], [530, 150], [430, 150], [280, 70], [202, 70], [124, 70], [46, 70]];
   const d = 'M' + pts.map(p => p.join(',')).join(' L');
   let s = '';
   [['#0a5cff', 44], ['#00a05a', 33], ['#ffb400', 22], ['#e6261f', 11]].forEach(([c, w]) => s += `<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round"/>`);
-  s += `<g font-size="15" font-weight="800"><text x="960" y="306" text-anchor="end">L1 · ניסויים קלאסיים</text><text x="490" y="108" text-anchor="middle">L2–L3 · משימה כפולה ותלת-ממד ראשון</text><text x="160" y="24" text-anchor="middle">L4–L6 · עולמות ומפות</text></g>`;
+  s += `<g font-size="15" font-weight="800"><text x="960" y="306" text-anchor="end">L1 · ניסויים קלאסיים</text><text x="490" y="108" text-anchor="middle">L2–L3 · משימה כפולה ותלת-ממד ראשון</text><text x="160" y="24" text-anchor="middle">L4–L7 · עולמות, מפות וסימולטור</text></g>`;
   STATIONS.forEach((st, i) => {
     const [x, y] = pos[i], below = y === 250;
     s += `<a href="demos/${st.file}" aria-label="${esc(st.name)}"><rect x="${x - 13}" y="${y - 30}" width="26" height="60" rx="13" fill="#fff" stroke="#0d0f12" stroke-width="4"/>

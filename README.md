@@ -1,6 +1,6 @@
 # Experiment Prompt Lab · מעבדת פרומפטים לניסויים
 
-A teaching repository: **how to prompt an AI to build browser experiments**, shown as a ladder of eight working demos that rise in fidelity — from a reaction-time task to a 3D city built from OpenStreetMap data with a layer panel. Every demo shows the prompt that builds it.
+A teaching repository: **how to prompt an AI to build browser experiments**, shown as a ladder of nine working demos that rise in fidelity — from a reaction-time task to a 3D city built from OpenStreetMap data with a layer panel. Every demo shows the prompt that builds it.
 
 | Level | Demo | What it adds |
 |---|---|---|
@@ -12,6 +12,7 @@ A teaching repository: **how to prompt an AI to build browser experiments**, sho
 | L4 | `demos/06-scene-search.html` — 3D visual search | four fidelity levels, raycast picking, camera path, view-direction heatmap |
 | L5 | `demos/07-osm-world.html` — OpenStreetMap world | OSM loading (synthetic / file / live), layer registry + panel, layer timeline |
 | L6 | `demos/08-border-lookout.html` — Border lookout (real map) | one trimmed geo data file (`data/border-geo.json`), threat / not-threat classification, signal detection (d′, c), pan/zoom stream, map heatmap |
+| L7 | `demos/09-rover-drive.html` — Drivable rover simulator | a finished 3D page (`sims/launcher-rover.html`) embedded unchanged and measured from outside: keys, on-screen buttons, drag, gamepad, driving share per window, workload rating |
 
 ## Run
 ```bash
@@ -31,6 +32,7 @@ core/expkit.css      shared look (neutral grey stage)
 core/prompts.js      every prompt — single source of truth (site + demos read it)
 prompts/*.md         the prompts as markdown — regenerate with: node scripts/export-prompts.mjs
 demos/NN-*.html      one experiment per file
+sims/launcher-rover.html  finished 3D simulator for demo 09 (not modified)
 data/border-geo.json trimmed real map for demo 08 (rebuild: node scripts/build-border-geo.mjs geo.json)
 ```
 

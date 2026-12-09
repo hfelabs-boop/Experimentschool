@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Drivable rover — a full simulator, measured from outside</title>
+<meta name="claude:search" content="A complete drivable 3D rover simulator (terrain, village, vegetation, drone, cameras, ROS dashboard, gamepad) embedded unchanged and measured from the outside: key presses, UI buttons used, drag and wheel, gamepad axes, driving share per time window, optional workload rating.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;700;800&family=Heebo:wght@400;700;800&display=swap">
+<link rel="stylesheet" href="../core/expkit.css">
+<style>
+.rv-frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:#cfc5ab}
+.rv-end{position:absolute;top:10px;right:10px;z-index:3;font:700 14px Figtree,sans-serif;padding:8px 14px;border-radius:8px;border:2px solid #111;background:#fff;color:#111;cursor:pointer}
+.rv-clock{position:absolute;top:10px;right:130px;z-index:3;font:700 14px Figtree,sans-serif;padding:8px 12px;border-radius:8px;background:#111;color:#fff}
+</style>
+</head><body>
+<script src="../core/expkit.js"></script>
+<script src="../core/prompts.js"></script>
+<script>
+{
+const K = ExpKit;
+const DRIVE = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
+const KEYGROUP = k => DRIVE.includes(k) ? 'drive' : ({ t: 'launcher tray', f: 'drone', c: 'camera angle', v: 'camera view', r: 'reset' }[k] || 'other');
+
+K.app({
+  id: 'rover_drive', version: '1.0', level: 'L7', color: '#4f5a26', title: 'Drivable rover — measured from outside',
+  blurb: 'A finished 3D simulator, embedded unchanged. The lab adds the measurement layer around it.',
+  prompt: (window.LAB_PROMPTS || {}).rover,
+  params: [
+    { group: 'Session' },
+    { key: 'duration_s', label: 'Session length', unit: 's', type: 'number', default: 180, min: 20, max: 3600 },
+    { key: 'window_s', label: 'Time window for the summary rows', unit: 's', type: 'number', default: 15, min: 5, max: 120 },
+    { key: 'rating', label: 'Ask for a workload rating at the end', type: 'bool', default: true },
+    { group: 'Instruction shown before starting' },
+    { key: 'goal', label: 'Goal', type: 'select', options: ['free exploration', 'drive the dirt loop', 'visit the village', 'launch the drone and return'], default: 'free exploration', help: 'Shown to the participant. The simulator itself does not score goals; use the time windows and the event log.' }
+  ],
+  presets: { 'Free exploration (3 min)': {}, 'Short task: dirt loop (2 min)': { goal: 'drive the dirt loop', duration_s: 120 }, 'Drone task (3 min)': { goal: 'launch the drone and return' } },
+  instructions: `<p>A complete 3D rover simulator: a rolling hillside, a village, plants that bend under the wheels, a launcher rack, a drone and several cameras. It is the <b>L7 end of the ladder</b>: all the earlier layers (settings, logging, debrief) wrapped around a big existing page.</p>
+  <p><b>Drive:</b> <kbd>W A S D</kbd> or arrow keys · <kbd>T</kbd> launcher tray · <kbd>F</kbd> drone · <kbd>C</kbd> camera angle · <kbd>V</kbd> switch camera · <kbd>R</kbd> reset. Drag to look around, scroll to zoom. A gamepad works too.</p>
+  <p>The simulator page is not modified (<code>sims/launcher-rover.html</code>). The lab reads input from the outside: which keys, which on-screen buttons, how much you drag, gamepad axes. It cannot see the rover's position inside the page, so no path or collision data are recorded.</p>
+  <p class="xk-mute">Needs WebGL and a few seconds to build the terrain. Click inside the view once so the keys reach it. <b>End session</b> (top right) or Esc (while the lab has focus) opens the debrief.</p>`,
+  measures: [
+    { name: 'trial = one time window', unit: 'window_s', desc: 'Summary of the participant\'s input in that window.' },
+    { name: 'drive_frac', unit: '0-1', desc: 'Share of the window with at least one drive key held (WASD / arrows) or a gamepad stick pushed.' },
+    { name: 'drive_keys_ms', unit: 'ms', desc: 'Total time drive keys were held in the window.' },
+    { name: 'ui_clicks', unit: 'count', desc: 'On-screen buttons pressed (event type ui has the button id).' },
+    { name: 'shortcut_keys', unit: 'count', desc: 'Non-drive shortcut key presses (T, F, C, V, R).' },
+    { name: 'drag_px / wheel', unit: 'px / count', desc: 'Pointer drag distance (look-around) and wheel steps (zoom).' },
+    { name: 'pad_active_frac', unit: '0-1', desc: 'Share of the window a gamepad stick was pushed past 0.15.' },
+    { name: 'events', unit: 'events', desc: 'rover_key {key, group, down}, ui {id, text}, wheel, focus_lost.' },
+    { name: 'gamepad stream', unit: 'rows', desc: 't, axes 0-3 at 10 Hz (only when a pad is connected).' }
+  ],
+
+  async run(ctx) {
+    const { S, cfg, stage } = ctx;
+    await ctx.message(`<h2>Goal: ${K.esc(cfg.goal)}</h2><p>You have ${Math.round(cfg.duration_s)} s. Click inside the 3D view first so the keys work. When the time is up the page closes by itself.</p>`, 'Open the simulator (space)');
+    const fr = document.createElement('iframe'); fr.className = 'rv-frame'; fr.src = '../sims/launcher-rover.html'; fr.setAttribute('allow', 'fullscreen; gamepad; autoplay'); fr.title = 'Rover simulator';
+    stage.appendChild(fr);
+    const end = document.createElement('button'); end.className = 'rv-end'; end.textContent = 'End session'; stage.appendChild(end);
+    const clock = document.createElement('div'); clock.className = 'rv-clock'; stage.appendChild(clock);
+    await new Promise(res => { fr.onload = res; setTimeout(res, 15000); });
+    S.log('sim_loaded');
+    const t0 = performance.now(), tEnd = t0 + cfg.duration_s * 1000, win = cfg.window_s * 1000;
+    let stop = false; end.onclick = () => { stop = true; }; ctx.cleanup = () => { stop = true; };
+    const W = {}, reset = () => Object.assign(W, { start: performance.now(), driveMs: 0, keyMs: 0, ui: 0, short: 0, drag: 0, wheel: 0, padMs: 0 });
+    reset(); const held = new Set(); let firstInput = null, lastT = performance.now(), dragging = null, last = null;
+    const uiCount = {}, keyCount = {};
+    const note = () => { if (firstInput == null) { firstInput = performance.now() - t0; S.meta.first_input_ms = K.round(firstInput, 0); } };
+    let win_ = null;
+    try { win_ = fr.contentWindow; const d = win_.document;
+      win_.addEventListener('keydown', e => { if (e.repeat) return; const k = e.key.toLowerCase(); note(); held.add(k); keyCount[k] = (keyCount[k] || 0) + 1; if (KEYGROUP(k) !== 'drive' && KEYGROUP(k) !== 'other') W.short++;
+        S.log('rover_key', { key: k, group: KEYGROUP(k), down: 1 }, e.timeStamp); });
+      win_.addEventListener('keyup', e => { const k = e.key.toLowerCase(); held.delete(k); S.log('rover_key', { key: k, group: KEYGROUP(k), down: 0 }, e.timeStamp); });
+      win_.addEventListener('blur', () => { held.clear(); S.log('focus_lost'); });
+      d.addEventListener('pointerdown', e => { note(); dragging = { x: e.clientX, y: e.clientY }; const b = e.target.closest && e.target.closest('button,[role=tab],select,input,canvas'); const id = b ? (b.id || b.tagName.toLowerCase()) : 'view';
+        if (b && b.tagName !== 'CANVAS') { W.ui++; uiCount[id] = (uiCount[id] || 0) + 1; S.log('ui', { id, text: (b.textContent || '').trim().slice(0, 40) }, e.timeStamp); } }, true);
+      d.addEventListener('pointermove', e => { if (dragging) { W.drag += Math.hypot(e.clientX - dragging.x, e.clientY - dragging.y); dragging = { x: e.clientX, y: e.clientY }; } }, true);
+      d.addEventListener('pointerup', () => dragging = null, true); d.addEventListener('pointercancel', () => dragging = null, true);
+      d.addEventListener('wheel', e => { W.wheel++; S.log('wheel', { dy: Math.round(e.deltaY) }, e.timeStamp); }, { passive: true, capture: true });
+      fr.focus(); win_.focus();
+    } catch (e) { S.log('error', { message: 'cannot read the simulator frame: ' + e.message }); await ctx.message('<h2>Cannot measure the simulator</h2><p>The simulator page must be served from the same site. Open this lab over http (e.g. npx serve .).</p>'); return; }
+    const flush = (now, partial) => { const dur = now - W.start; if (partial && dur < 2000) return;
+      S.trial({ window: S.trials.length + 1, t_start: S.t(W.start), t_end: S.t(now), drive_frac: K.round(Math.min(1, W.driveMs / dur), 3), drive_keys_ms: Math.round(W.keyMs), ui_clicks: W.ui, shortcut_keys: W.short, drag_px: Math.round(W.drag), wheel: W.wheel, pad_active_frac: K.round(Math.min(1, W.padMs / dur), 3) }); reset(); };
+    let lastPad = 0;
+    while (!stop && !ctx.aborted && performance.now() < tEnd) {
+      const now = await K.frame(), dt = now - lastT; lastT = now;
+      const dk = [...held].filter(k => DRIVE.includes(k)).length; if (dk) { W.keyMs += dt * dk; }
+      let pad = false; if (now - lastPad > 100) { lastPad = now; const gp = (navigator.getGamepads ? [...navigator.getGamepads()] : []).find(Boolean);
+        if (gp) { pad = gp.axes.some(a => Math.abs(a) > 0.15); S.stream('gamepad', { t: S.t(now), a0: K.round(gp.axes[0], 2), a1: K.round(gp.axes[1], 2), a2: K.round(gp.axes[2], 2), a3: K.round(gp.axes[3], 2) }); if (pad) note(); W.padMs += 100; if (!pad) W.padMs -= 100; } }
+      if (dk || pad) W.driveMs += dt;
+      if (now - W.start >= win) flush(now, false);
+      clock.textContent = Math.max(0, Math.ceil((tEnd - now) / 1000)) + ' s';
+    }
+    flush(performance.now(), true);
+    S.meta.ui_buttons_used = Object.keys(uiCount).length; ctx.uiCount = uiCount; ctx.keyCount = keyCount;
+    if (cfg.rating && !ctx.aborted) { fr.remove(); end.remove(); clock.remove(); const v = await ctx.rating('How mentally demanding was driving the rover?', 'Very low', 'Very high'); S.meta.workload_rating = v; S.log('rating', { workload: v }); }
+  },
+
+  debrief(ctx, el) {
+    const S = ctx.S, T = S.trials, ui = ctx.uiCount || {}, kc = ctx.keyCount || {}, ev = S.events.filter(e => e.type === 'rover_key' && e.down);
+    const sum = f => T.reduce((s, t) => s + (t[f] || 0), 0), dur = T.length ? (T[T.length - 1].t_end - T[0].t_start) / 1000 : (S.meta.duration_s || 1);
+    el.innerHTML = `<h2>Results</h2><div class="xk-tiles" id="ti"></div>
+      <div class="xk-grid"><div><h3>Driving share over time</h3><div class="xk-fig" id="ch"></div><p class="xk-cap">Each point = one time window (${S.config.window_s} s): the share of it with a drive key or stick held.</p></div>
+      <div><h3>Which on-screen buttons were used</h3><div id="b1"></div><h3>Which keys were pressed</h3><div id="b2"></div></div></div>`;
+    K.tiles(el.querySelector('#ti'), [
+      { label: 'session (s)', value: K.fmt(dur, 0) }, { label: 'time driving', value: T.length ? K.fmt(100 * K.mean(T.map(t => t.drive_frac)), 0) + '%' : '—' }, { label: 'time to first input (s)', value: S.meta.first_input_ms != null ? K.fmt(S.meta.first_input_ms / 1000, 1) : '—' },
+      { label: 'on-screen button presses', value: sum('ui_clicks') }, { label: 'different buttons used', value: Object.keys(ui).length }, { label: 'shortcut keys', value: sum('shortcut_keys') },
+      { label: 'look-around drag (px)', value: sum('drag_px') }, { label: 'workload rating (0-100)', value: S.meta.workload_rating ?? '—' }, { label: 'gamepad used', value: S.streams.gamepad ? 'yes' : 'no' }]);
+    K.chart(el.querySelector('#ch'), { title: 'driving share', xLabel: 'time (s)', yLabel: 'share driving', yMin: 0, yMax: 1, series: [{ name: 'drive_frac', color: '#4f5a26', points: T.map(t => ({ x: K.round((t.t_start + t.t_end) / 2000, 1), y: t.drive_frac })) }] });
+    const top = o => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([label, value]) => ({ label, value, color: '#4f5a26' }));
+    K.bars(el.querySelector('#b1'), top(ui).length ? top(ui) : [{ label: 'none', value: 0 }], { unit: '' });
+    K.bars(el.querySelector('#b2'), top(kc).length ? top(kc) : [{ label: 'none', value: 0 }], { unit: '' });
+  }
+});
+}
+</script>
+</body></html>
